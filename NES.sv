@@ -11,7 +11,7 @@ module emu
 assign ADC_BUS  = 'Z;
 
 assign AUDIO_S   = 0;
-assign AUDIO_L   = sample[15:0];
+assign AUDIO_L   = (rewind_active || sleep_savestate) ? 16'd0 : sample[15:0];
 assign AUDIO_R   = AUDIO_L;
 assign AUDIO_MIX = 0;
 
@@ -121,6 +121,7 @@ parameter CONF_STR = {
 	"P3OG,Disk Swap,Auto,FDS button;",
 	"P3O[17],Disk Speed,Fast,Original;",
 	"P3o9,Pause when OSD is open,Off,On;",
+	"P3O[88],Rewind Capture,Off,On;",
 	"P4,Advanced;",
 	"P4-;",
 	"P4O[66:65],RAM Clear,No,$00,$FF,Random;",
@@ -140,7 +141,7 @@ parameter CONF_STR = {
 	"H8P5O[80],Switch 7,Off,On;",
 	"-;",
 	"R0,Reset;",
-	"J1,A,B,Select,Start,FDS,Mic,Zapper/Vaus Btn,PP/Mat 1,PP/Mat 2,PP/Mat 3,PP/Mat 4,PP/Mat 5,PP/Mat 6,PP/Mat 7,PP/Mat 8,PP/Mat 9,PP/Mat 10,PP/Mat 11,PP/Mat 12,Savestates;",
+	"J1,A,B,Select,Start,FDS,Mic,Zapper/Vaus Btn,PP/Mat 1,PP/Mat 2,PP/Mat 3,PP/Mat 4,PP/Mat 5,PP/Mat 6,PP/Mat 7,PP/Mat 8,PP/Mat 9,PP/Mat 10,PP/Mat 11,PP/Mat 12,Savestates,Rewind;",
 	"jn,A,B,Select,Start,L,,R|P;",
 	"jp,B,Y,Select,Start,L,,R|P;",
 	"I,",
@@ -161,12 +162,14 @@ parameter CONF_STR = {
 	"Restore state 3,",
 	"Save to state 4,",
 	"Restore state 4,",
-	"No NES 2.0 header found\nDefaulting to NTSC;",
+	"No NES 2.0 header found\nDefaulting to NTSC,",
+	"Rewinding...;",
 	"V,v",`BUILD_DATE
 };
 
-wire [23:0] joyA,joyB,joyC,joyD;
-wire [23:0] joyA_unmod;
+wire [24:0] joyA;
+wire [23:0] joyB,joyC,joyD;
+wire [24:0] joyA_unmod;
 wire [10:0] ps2_key;
 wire [1:0] buttons;
 
@@ -355,10 +358,20 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	//.uart_mode(16'b000_11111_000_11111)
 );
 
-assign joyA = joyA_unmod[23] ? 23'b0 : joyA_unmod;
+wire rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !type_nsf && !ioctl_download;
+wire rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
 
-wire       info_req = diskside_info || ss_info_req || auto_info_req;
-wire [7:0] info     = ss_info_req ? ss_info : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
+reg rewind_active_d = 0;
+reg rewind_info_req = 0;
+always @(posedge clk) begin
+	rewind_active_d <= rewind_active;
+	rewind_info_req <= rewind_active && !rewind_active_d;
+end
+
+assign joyA = (joyA_unmod[23] || rewind_active) ? 25'b0 : joyA_unmod;
+
+wire       info_req = diskside_info || ss_info_req || auto_info_req || rewind_info_req;
+wire [7:0] info     = ss_info_req ? ss_info : rewind_info_req ? 8'd19 : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
 
 wire clock_locked;
 wire clk85;
@@ -767,7 +780,7 @@ wire      sleep_savestate;
 assign HDMI_FREEZE = corepaused;
 
 always_ff @(posedge clk) begin
-	pausecore <= sleep_savestate | (status[41] && OSD_STATUS && !ioctl_download && !reset_nes);
+	pausecore <= sleep_savestate | (status[41] && OSD_STATUS && !ioctl_download && !reset_nes && !rewind_on);
 
 	if (!corepaused) begin
 		videopause_ce <= nes_ce + 1'd1;
@@ -859,6 +872,8 @@ NES nes (
 	.load_state              (ss_load),
 	.savestate_number        (ss_slot),
 	.sleep_savestate         (sleep_savestate),
+	.rewind_on               (rewind_on),
+	.rewind_active           (rewind_active),
 
 	.Savestate_SDRAMAddr     (Savestate_SDRAMAddr     ),
 	.Savestate_SDRAMRdEn     (Savestate_SDRAMRdEn     ),

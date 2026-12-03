@@ -33,9 +33,9 @@ end entity;
 architecture arch of statemanager is
 
    constant SAVESTATESIZE : integer := 16#80000#; -- 524288 Dwords = 2Mbyte
-   constant REWIND_COUNT  : integer := 4;
-   constant TIME_CAPTURE  : integer := 10000000; -- 320 ms       sim 1000000;
-   constant TIME_REWIND   : integer :=  5000000; -- 160 ms       sim 1200000;
+   constant REWIND_COUNT  : integer := 8;         -- 8 x 2Mbyte = 16Mbyte at 0x38000000
+   constant TIME_CAPTURE  : integer := 21477272;  -- 1.0 s @ 21.477 MHz (Milestone 1)
+   constant TIME_REWIND   : integer := 10738636;  -- 0.5 s @ 21.477 MHz (Milestone 1)
 
    signal save_1         : std_logic := '0';
    signal load_1         : std_logic := '0';
@@ -111,6 +111,7 @@ begin
                request_address   <= Softmap_SaveState_ADDR + (savestate_number * SAVESTATESIZE);
                request_loadstate <= '1';
                load_buffer       <= '0';
+               rewind_enabled    <= '0';
             elsif (rewind_enabled = '0' and rewind_on = '1') then
                request_address   <= Softmap_Rewind_ADDR;
                request_savestate <= '1';

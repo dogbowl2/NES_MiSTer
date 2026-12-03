@@ -145,6 +145,8 @@ module NES(
 	input  [1:0]  savestate_number,
 	output        sleep_savestate,
 	output        state_loaded,
+	input         rewind_on,
+	input         rewind_active,
 
 	output        hsync,
 	output        hblank,
@@ -943,7 +945,7 @@ savestates savestates (
 
 	.load_done              (state_loaded),
 
-	.increaseSSHeaderCount  (increaseSSHeaderCount),
+	.increaseSSHeaderCount  (increaseSSHeaderCount && (savestate_address >= 32'd58720256)),
 	.save                   (savestate_savestate),
 	.load                   (savestate_loadstate),
 	.savestate_address      (savestate_address),
@@ -981,15 +983,15 @@ statemanager #(58720256, 33554432) statemanager (
 	.clk                 (clk),
 	.reset               (reset_nes),
 
-	.rewind_on           (1'b0),
-	.rewind_active       (1'b0),
+	.rewind_on           (rewind_on),
+	.rewind_active       (rewind_active),
 
 	.savestate_number    (savestate_number),
 	.save                (save_state),
 	.load                (load_state),
 
 	.sleep_rewind        (sleep_rewind),
-	.vsync               (1'b0),
+	.vsync               (vblank),
 
 	.request_savestate   (savestate_savestate),
 	.request_loadstate   (savestate_loadstate),
