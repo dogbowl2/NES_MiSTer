@@ -55,7 +55,7 @@ jobs:
       - name: Upload NES.rbf & Reports
         uses: actions/upload-artifact@v4
         with:
-          name: NES_MiSTer-${{ github.ref_name }}-${{ github.run_number }}
+          name: NES_MiSTer-build-${{ github.run_number }}
           path: |
             output_files/NES.rbf
             output_files/NES.fit.summary
