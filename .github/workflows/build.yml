@@ -1,0 +1,64 @@
+name: Build NES_MiSTer (Quartus 17.0.2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/**"
+      - "rewind/**"
+  pull_request:
+    branches:
+      - master
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile NES.qpf with Quartus Prime Lite 17.0.2
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/build" \
+            -w /build \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sh --flow compile NES.qpf
+
+      - name: Publish Fit & Timing Summary
+        if: always()
+        run: |
+          {
+            echo "## NES_MiSTer Build Summary (\`${{ github.sha }}\`)"
+            echo ""
+            if [ -f output_files/NES.fit.summary ]; then
+              echo "### Fitter Summary (ALMs & M10K BRAM)"
+              echo '```'
+              cat output_files/NES.fit.summary
+              echo '```'
+            fi
+            if [ -f output_files/NES.sta.summary ]; then
+              echo "### TimeQuest Timing Summary"
+              echo '```'
+              cat output_files/NES.sta.summary
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload NES.rbf & Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: NES_MiSTer-${{ github.ref_name }}-${{ github.run_number }}
+          path: |
+            output_files/NES.rbf
+            output_files/NES.fit.summary
+            output_files/NES.sta.summary
+            output_files/NES.sta.rpt
+          if-no-files-found: error
