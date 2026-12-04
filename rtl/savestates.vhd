@@ -19,6 +19,11 @@ entity savestates is
       load                    : in     std_logic;
       savestate_address       : in     integer;
       savestate_busy          : out    std_logic;
+
+      is_rewind               : in     std_logic;
+      rewind_has_chr          : in     std_logic;
+      rewind_chr_32k          : in     std_logic;
+      rewind_full_cram        : in     std_logic;
       
       paused                  : in     std_logic;
             
@@ -51,7 +56,7 @@ end entity;
 
 architecture arch of savestates is
 
-   constant STATESIZE      : integer := 331776; -- * 4 = 1,3Mbyte
+   constant STATESIZE      : integer := 331776; -- * 4 = 1,3Mbyte (manual slot format)
    constant MAXSIZEMEM     : integer := 1048576;
    
    constant SETTLECOUNT    : integer := 100;
@@ -69,12 +74,12 @@ architecture arch of savestates is
    type t_savetypes is array(0 to SAVETYPESCOUNT - 1) of save_type;
    constant savetypes : t_savetypes := 
    (
-      (16#000000#,     256),  -- OAM      -> internal
-      (16#000000#,    8192),  -- MAPPER   -> internal
-      (16#200000#, 1048576),  -- CHR      -> sdram
-      (16#3A0000#,    2048),  -- CHR-VRAM -> sdram
-      (16#380000#,    2048),  -- CPU-RAM  -> sdram
-      (16#3C0000#,  262144)   -- CARTRAM  -> sdram 
+      (16#000000#,     256),  -- 0: OAM      -> internal BRAM
+      (16#000000#,    8192),  -- 1: MAPPER   -> internal BRAM
+      (16#200000#, 1048576),  -- 2: CHR      -> sdram (skipped on CHR-ROM rewind)
+      (16#3A0000#,    2048),  -- 3: CHR-VRAM -> sdram
+      (16#380000#,    2048),  -- 4: CPU-RAM  -> sdram
+      (16#3C0000#,  262144)   -- 5: CARTRAM  -> sdram (32K on standard cart rewind)
    );
 
    type tstate is
@@ -105,13 +110,62 @@ architecture arch of savestates is
    
    signal bytecounter         : integer range 0 to 7 := 0;
    signal RAMAddrNext         : std_logic_vector(24 downto 0) := (others => '0');
-   signal memory_slow         : unsigned(2 downto 0) := (others => '0');
+   signal mem_step            : unsigned(2 downto 0) := (others => '0');
    
    signal header_amount       : unsigned(31 downto 0) := to_unsigned(1, 32);
+   signal op_rewind           : std_logic := '0';
+   signal op_has_chr          : std_logic := '0';
+   signal op_chr_32k          : std_logic := '0';
+   signal op_full_cram        : std_logic := '0';
+
+   signal active_header_magic : std_logic_vector(31 downto 0);
+   signal cur_region_size     : integer range 0 to MAXSIZEMEM;
+   signal mem_is_bram         : std_logic;
+   signal mem_limit           : unsigned(2 downto 0);
+   signal mem_en_off          : unsigned(2 downto 0);
 
 begin 
 
    savestate_busy <= '0' when state = IDLE else '1';
+
+   -- Manual savestates keep exact original STATESIZE (331776); compact rewind snapshots
+   -- tag their header with "REW" + cart mutable-RAM profile bits so mismatched loads never occur.
+   active_header_magic <= std_logic_vector(to_unsigned(STATESIZE, 32)) when op_rewind = '0' else
+                          x"524557" & "00000" & op_full_cram & op_has_chr & op_chr_32k;
+
+   -- Determine effective byte size for the current memory region
+   process (savetype_counter, op_rewind, op_has_chr, op_chr_32k, op_full_cram)
+   begin
+      if (savetype_counter < SAVETYPESCOUNT) then
+         cur_region_size <= savetypes(savetype_counter).SIZE;
+         if (op_rewind = '1') then
+            if (savetype_counter = 2) then -- CHR
+               if (op_has_chr = '0') then
+                  cur_region_size <= 0;     -- CHR-ROM is immutable, skip
+               elsif (op_chr_32k = '1') then
+                  cur_region_size <= 32768; -- Large CHR-RAM (up to 32 KiB)
+               else
+                  cur_region_size <= 8192;  -- Standard 8 KiB CHR-RAM
+               end if;
+            elsif (savetype_counter = 5) then -- CARTRAM
+               if (op_full_cram = '0') then
+                  cur_region_size <= 32768; -- Covers 8/16/32 KiB PRG-RAM
+               else
+                  cur_region_size <= 262144; -- Full 256 KiB for FDS / MMC5 / 4-screen
+               end if;
+            end if;
+         end if;
+      else
+         cur_region_size <= 0;
+      end if;
+   end process;
+
+   -- Fast timing: internal BRAMs (OAM/MAPPER) complete in 3 clk cycles;
+   -- SDRAM ch2 (running at 4x clk85, 6 clk85/access + worst-case 6 clk85 refresh = 13 clk85)
+   -- completes safely in 5 clk cycles (20 clk85 cycles: 3 high + 2 low).
+   mem_is_bram <= '1' when savetype_counter <= 1 else '0';
+   mem_limit   <= to_unsigned(2, 3) when mem_is_bram = '1' else to_unsigned(4, 3);
+   mem_en_off  <= to_unsigned(0, 3) when mem_is_bram = '1' else to_unsigned(2, 3);
 
    process (clk)
    begin
@@ -126,8 +180,10 @@ begin
 
          bus_out_be    <= x"FF";
          
-         memory_slow <= memory_slow + 1;
-         if (memory_slow = 6) then
+         if (mem_step < 7) then
+            mem_step <= mem_step + 1;
+         end if;
+         if (mem_step = mem_en_off) then
             Save_RAMRdEn  <= '0';
             Save_RAMWrEn  <= '0';
          end if;
@@ -142,12 +198,23 @@ begin
                   BUS_rst     <= '1';
                elsif (save = '1') then
                   state                <= SAVE_WAITSETTLE;
+                  settle               <= 0;
                   sleep_savestate      <= '1';
-                  header_amount        <= header_amount + 1;
+                  op_rewind            <= is_rewind;
+                  op_has_chr           <= rewind_has_chr;
+                  op_chr_32k           <= rewind_chr_32k;
+                  op_full_cram         <= rewind_full_cram;
+                  if (is_rewind = '0') then
+                     header_amount     <= header_amount + 1;
+                  end if;
                elsif (load = '1') then
                   state                <= LOAD_WAITSETTLE;
                   settle               <= 0;
                   sleep_savestate      <= '1';
+                  op_rewind            <= is_rewind;
+                  op_has_chr           <= rewind_has_chr;
+                  op_chr_32k           <= rewind_chr_32k;
+                  op_full_cram         <= rewind_full_cram;
                end if;
                
             -- #################
@@ -188,31 +255,36 @@ begin
             
             when SAVEMEMORY_NEXT =>
                if (savetype_counter < SAVETYPESCOUNT) then
-                  state          <= SAVEMEMORY_READ;
-                  bytecounter    <= 0;
-                  count          <= 8;
-                  maxcount       <= savetypes(savetype_counter).SIZE;
-                  Save_RAMAddr   <= std_logic_vector(to_unsigned(savetypes(savetype_counter).OFFSET, Save_RAMAddr'length));
-                  Save_RAMRdEn   <= '1';
-                  memory_slow    <= (others => '0');
-                  Save_RAMType   <= to_unsigned(savetype_counter, 3);
+                  if (cur_region_size = 0) then
+                     savetype_counter <= savetype_counter + 1;
+                  else
+                     state          <= SAVEMEMORY_READ;
+                     bytecounter    <= 0;
+                     count          <= 8;
+                     maxcount       <= cur_region_size;
+                     Save_RAMAddr   <= std_logic_vector(to_unsigned(savetypes(savetype_counter).OFFSET, Save_RAMAddr'length));
+                     Save_RAMRdEn   <= '1';
+                     mem_step       <= (others => '0');
+                     Save_RAMType   <= to_unsigned(savetype_counter, 3);
+                  end if;
                else
                   state          <= SAVESIZEAMOUNT;
                   bus_out_Adr    <= std_logic_vector(to_unsigned(savestate_address, 26));
-                  bus_out_Din    <= std_logic_vector(to_unsigned(STATESIZE, 32)) & std_logic_vector(header_amount);
+                  bus_out_Din    <= active_header_magic & std_logic_vector(header_amount);
                   bus_out_ena    <= '1';
-                  if (increaseSSHeaderCount = '0') then
+                  if (increaseSSHeaderCount = '0' or op_rewind = '1') then
                      bus_out_be  <= x"F0";
                   end if;
                end if;
             
             when SAVEMEMORY_READ =>
-               if (memory_slow = 7) then
+               if (mem_step >= mem_limit) then
                   bus_out_Din(bytecounter * 8 + 7 downto bytecounter * 8) <= Save_RAMReadData;
                   if (bytecounter < 7) then
                      bytecounter    <= bytecounter + 1;
                      Save_RAMAddr   <= std_logic_vector(unsigned(Save_RAMAddr) + 1);
                      Save_RAMRdEn   <= '1';
+                     mem_step       <= (others => '0');
                   else
                      state          <= SAVEMEMORY_WRITE;
                      bus_out_ena    <= '1';
@@ -228,7 +300,7 @@ begin
                      count        <= count + 8;
                      Save_RAMAddr <= std_logic_vector(unsigned(Save_RAMAddr) + 1);
                      Save_RAMRdEn <= '1';
-                     memory_slow  <= (others => '0');
+                     mem_step     <= (others => '0');
                   else 
                      savetype_counter <= savetype_counter + 1;
                      state            <= SAVEMEMORY_NEXT;
@@ -261,8 +333,10 @@ begin
                
             when LOAD_HEADERAMOUNTCHECK =>
                if (bus_out_done = '1') then
-                  if (bus_out_Dout(63 downto 32) = std_logic_vector(to_unsigned(STATESIZE, 32))) then
-                     header_amount        <= unsigned(bus_out_Dout(31 downto 0));
+                  if (bus_out_Dout(63 downto 32) = active_header_magic) then
+                     if (op_rewind = '0') then
+                        header_amount     <= unsigned(bus_out_Dout(31 downto 0));
+                     end if;
                      state                <= LOADINTERNALS_READ;
                      bus_out_Adr          <= std_logic_vector(to_unsigned(savestate_address + HEADERCOUNT, 26));
                      bus_out_ena          <= '1';
@@ -297,17 +371,22 @@ begin
                reset_ss  <= '1';
                state     <= LOADMEMORY_NEXT;
                count     <= 8;
+               mem_step  <= (others => '1');
             
             when LOADMEMORY_NEXT =>
-               if (memory_slow = 7) then
+               if (mem_step >= mem_limit) then
                   if (savetype_counter < SAVETYPESCOUNT) then
-                     state          <= LOADMEMORY_READ;
-                     count          <= 8;
-                     maxcount       <= savetypes(savetype_counter).SIZE;
-                     RAMAddrNext    <= std_logic_vector(to_unsigned(savetypes(savetype_counter).OFFSET, Save_RAMAddr'length));
-                     bytecounter    <= 0;
-                     bus_out_ena    <= '1';
-                     Save_RAMType   <= to_unsigned(savetype_counter, 3);
+                     if (cur_region_size = 0) then
+                        savetype_counter <= savetype_counter + 1;
+                     else
+                        state          <= LOADMEMORY_READ;
+                        count          <= 8;
+                        maxcount       <= cur_region_size;
+                        RAMAddrNext    <= std_logic_vector(to_unsigned(savetypes(savetype_counter).OFFSET, Save_RAMAddr'length));
+                        bytecounter    <= 0;
+                        bus_out_ena    <= '1';
+                        Save_RAMType   <= to_unsigned(savetype_counter, 3);
+                     end if;
                   else
                      state             <= IDLE;
                      loading_savestate <= '0';
@@ -322,12 +401,12 @@ begin
                end if;
                
             when LOADMEMORY_WRITE =>
-               if (memory_slow = 7) then
+               if (mem_step >= mem_limit) then
                   RAMAddrNext                    <= std_logic_vector(unsigned(RAMAddrNext) + 1);
                   Save_RAMAddr                   <= RAMAddrNext;
                   Save_RAMWrEn                   <= '1';
                   Save_RAMWriteData              <= bus_out_Dout(bytecounter * 8 + 7 downto bytecounter * 8);
-                  memory_slow                    <= (others => '0');
+                  mem_step                       <= (others => '0');
                   if (bytecounter < 7) then
                      bytecounter       <= bytecounter + 1;
                   else
@@ -351,8 +430,3 @@ begin
    
 
 end architecture;
-
-
-
-
-

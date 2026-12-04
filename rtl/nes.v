@@ -147,6 +147,8 @@ module NES(
 	output        state_loaded,
 	input         rewind_on,
 	input         rewind_active,
+	input  [1:0]  rewind_cadence,
+	output [7:0]  rewind_level,
 
 	output        hsync,
 	output        hblank,
@@ -894,8 +896,13 @@ wire reset_ss;
 wire reset_delay;
 wire savestate_savestate;
 wire savestate_loadstate;
+wire savestate_is_rewind;
 wire [31:0] savestate_address;
 wire savestate_busy;
+
+wire rewind_has_chr   = mapper_flags[15];
+wire rewind_chr_32k   = chr_mask[2]; // >8 KiB CHR-RAM (16K/32K)
+wire rewind_full_cram = (mapper_flags[7:0] == 8'h14) || (mapper_flags[7:0] == 8'h05) || mapper_flags[16];
 
 wire [63:0] SS_TOP;
 wire [63:0] SS_TOP_BACK;
@@ -951,6 +958,11 @@ savestates savestates (
 	.savestate_address      (savestate_address),
 	.savestate_busy         (savestate_busy),
 
+	.is_rewind              (savestate_is_rewind),
+	.rewind_has_chr         (rewind_has_chr),
+	.rewind_chr_32k         (rewind_chr_32k),
+	.rewind_full_cram       (rewind_full_cram),
+
 	.paused                 (corepause_active_delay),
 
 	.BUS_Din                (SaveStateBus_Din),
@@ -985,6 +997,8 @@ statemanager #(58720256, 33554432) statemanager (
 
 	.rewind_on           (rewind_on),
 	.rewind_active       (rewind_active),
+	.rewind_cadence      (rewind_cadence),
+	.rewind_large        (rewind_full_cram),
 
 	.savestate_number    (savestate_number),
 	.save                (save_state),
@@ -995,8 +1009,11 @@ statemanager #(58720256, 33554432) statemanager (
 
 	.request_savestate   (savestate_savestate),
 	.request_loadstate   (savestate_loadstate),
+	.request_is_rewind   (savestate_is_rewind),
 	.request_address     (savestate_address),
-	.request_busy        (savestate_busy)
+	.request_busy        (savestate_busy),
+
+	.rewind_level        (rewind_level)
 );
 
 assign sleep_savestate = sleep_rewind | sleep_savestates;

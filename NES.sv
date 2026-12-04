@@ -11,7 +11,7 @@ module emu
 assign ADC_BUS  = 'Z;
 
 assign AUDIO_S   = 0;
-assign AUDIO_L   = (rewind_active || sleep_savestate) ? 16'd0 : sample[15:0];
+assign AUDIO_L   = audio_out;
 assign AUDIO_R   = AUDIO_L;
 assign AUDIO_MIX = 0;
 
@@ -122,6 +122,7 @@ parameter CONF_STR = {
 	"P3O[17],Disk Speed,Fast,Original;",
 	"P3o9,Pause when OSD is open,Off,On;",
 	"P3O[88],Rewind Capture,Off,On;",
+	"P3O[90:89],Rewind Cadence,250ms (2m),100ms (50s),500ms (4m);",
 	"P4,Advanced;",
 	"P4-;",
 	"P4O[66:65],RAM Clear,No,$00,$FF,Random;",
@@ -358,8 +359,25 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	//.uart_mode(16'b000_11111_000_11111)
 );
 
-wire rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !type_nsf && !ioctl_download;
-wire rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
+wire       rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !type_nsf && !ioctl_download;
+wire       rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
+wire [7:0] rewind_level;
+
+// Clickless ~1.5 ms linear audio fade to/from mute during rewind or savestate pauses
+reg  [5:0] audio_gain = 6'd63;
+reg  [8:0] audio_fade_cnt = 9'd0;
+wire       audio_mute_req = rewind_active || sleep_savestate;
+always @(posedge clk) begin
+	audio_fade_cnt <= audio_fade_cnt + 1'd1;
+	if (&audio_fade_cnt) begin
+		if (audio_mute_req && audio_gain != 6'd0)
+			audio_gain <= audio_gain - 1'd1;
+		else if (!audio_mute_req && audio_gain != 6'd63)
+			audio_gain <= audio_gain + 1'd1;
+	end
+end
+wire [21:0] sample_faded = sample * audio_gain;
+wire [15:0] audio_out    = (audio_gain == 6'd63) ? sample[15:0] : sample_faded[21:6];
 
 reg rewind_active_d = 0;
 reg rewind_info_req = 0;
@@ -874,6 +892,8 @@ NES nes (
 	.sleep_savestate         (sleep_savestate),
 	.rewind_on               (rewind_on),
 	.rewind_active           (rewind_active),
+	.rewind_cadence          (status[90:89]),
+	.rewind_level            (rewind_level),
 
 	.Savestate_SDRAMAddr     (Savestate_SDRAMAddr     ),
 	.Savestate_SDRAMRdEn     (Savestate_SDRAMRdEn     ),
@@ -1198,13 +1218,33 @@ composite_crop composite_crop
 	.vb_out(comp_vb_c)
 );
 
+// Bottom-center NSO-style rewind progress bar (visible only while Rewind is held)
+// Active NES frame: cycle 1..256, scanline 8..230 (216p safe: 12..226).
+// Bar occupies scanlines 214..221 (8 px tall), cycles 46..207 (162 px wide -> 160 px inner fill).
+wire       bar_box    = rewind_active && (scanline >= 9'd214) && (scanline <= 9'd221) &&
+                        (cycle >= 9'd46) && (cycle <= 9'd207);
+wire       bar_border = bar_box && ((scanline == 9'd214) || (scanline == 9'd221) ||
+                        (cycle == 9'd46) || (cycle == 9'd207));
+wire [8:0] bar_x      = cycle - 9'd47;
+wire       bar_filled = bar_box && !bar_border && (bar_x < {1'b0, rewind_level});
+wire       bar_head   = bar_box && !bar_border && (rewind_level > 8'd0) &&
+                        (bar_x + 9'd2 >= {1'b0, rewind_level}) && (bar_x <= {1'b0, rewind_level});
+
+wire [7:0] vid_r = use_composite ? comp_r : R;
+wire [7:0] vid_g = use_composite ? comp_g : G;
+wire [7:0] vid_b = use_composite ? comp_b : B;
+
+wire [7:0] out_r = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'h28 : bar_box ? {2'b00, vid_r[7:2]} : vid_r;
+wire [7:0] out_g = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hD8 : bar_box ? {2'b00, vid_g[7:2]} : vid_g;
+wire [7:0] out_b = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hFF : bar_box ? {2'b00, vid_b[7:2]} : vid_b;
+
 video_mixer #(.LINE_LENGTH(260), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
 	.*,
 	.ce_pix(use_composite ? comp_pix : ce_pix),
-	.R(use_composite ? comp_r : R),
-	.G(use_composite ? comp_g : G),
-	.B(use_composite ? comp_b : B),
+	.R(out_r),
+	.G(out_g),
+	.B(out_b),
 	.HSync(use_composite ? comp_hs : HSync),
 	.VSync(use_composite ? comp_vs : VSync),
 	.HBlank(use_composite ? comp_hb_c : HBlank),
