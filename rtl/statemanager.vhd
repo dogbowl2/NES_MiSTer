@@ -49,10 +49,10 @@ architecture arch of statemanager is
    constant CAPTURE_100MS      : integer :=  2147727;   -- 10 Hz (~51 s in 512 slots)
    constant CAPTURE_500MS      : integer := 10738636;   -- 2 Hz  (~256 s in 512 slots)
 
-   -- Post-frame visual pacing hold during rewind (after ascal HDMI buffer swap completes)
-   constant HOLD_250MS         : integer :=   536932;   -- ~25 ms -> ~9-10 FPS smooth scrub
-   constant HOLD_100MS         : integer :=        1;   --   0 ms -> ~11-12 FPS smooth scrub
-   constant HOLD_500MS         : integer :=  1073864;   -- ~50 ms -> ~7-8 FPS smooth scrub
+   -- Post-frame visual pacing hold during rewind (frame-hold BRAM drives continuous 60 Hz HDMI)
+   constant HOLD_250MS         : integer :=  1073864;   -- ~50 ms -> ~10 FPS smooth scrub
+   constant HOLD_100MS         : integer :=   715909;   -- ~33 ms -> ~12-13 FPS smooth scrub
+   constant HOLD_500MS         : integer :=  1431818;   -- ~67 ms -> ~9 FPS smooth scrub
 
    type t_rew_state is
    (
@@ -76,7 +76,6 @@ architecture arch of statemanager is
    signal rewind_large_1       : std_logic := '0';
    signal rewind_cadence_1     : std_logic_vector(1 downto 0) := "00";
    signal seen_active          : std_logic := '0';
-   signal vsync_cnt            : integer range 0 to 2 := 0;
    
    signal timer_rewind         : integer range 0 to CAPTURE_500MS := 0;
    signal hold_timer           : integer range 0 to HOLD_500MS := 0;
@@ -85,6 +84,7 @@ architecture arch of statemanager is
    signal rewind_peak          : integer range 2 to MAX_REWIND_COUNT := 2;
    
    signal vsync_1              : std_logic := '0';
+   signal vblank_1             : std_logic := '0';
 
    signal max_slots            : integer range 128 to MAX_REWIND_COUNT;
    signal time_capture_val     : integer range CAPTURE_100MS to CAPTURE_500MS;
@@ -177,6 +177,7 @@ begin
          end if;
  
          vsync_1          <= vsync;
+         vblank_1         <= vblank;
          rewind_active_1  <= rewind_active;
          rewind_large_1   <= rewind_large;
          rewind_cadence_1 <= rewind_cadence;
@@ -316,7 +317,6 @@ begin
                      rew_state <= REW_IDLE;
                   elsif (corepaused = '0') then
                      seen_active <= '0';
-                     vsync_cnt   <= 0;
                      rew_state   <= REW_RENDER_ONE;
                   end if;
 
@@ -325,16 +325,13 @@ begin
                   if (rewind_active = '0' or rewind_on = '0') then
                      rew_state <= REW_IDLE;
                   else
-                     -- Wait until PPU enters active video (vblank=0) so an old VBlank vsync at
-                     -- scanline 244 right after unpause is ignored, then keep HDMI_FREEZE=0 across
-                     -- 2 full rendered frames (freezing on vsync #2 falling edge = ~16.9 ms after
-                     -- frame #1's vsync) so MiSTer ascal is guaranteed to swap the HDMI display buffer.
+                     -- Wait until PPU renders 1 complete active frame (vblank=0 -> vblank rise at
+                     -- scanline 241) into the 256x240 frame-hold BRAM, then pause cleanly in VBlank.
+                     -- Because HDMI_FREEZE stays 0, ascal & CRT/VGA display every frame seamlessly.
                      if (vblank = '0') then
                         seen_active <= '1';
                      end if;
-                     if (seen_active = '1' and vsync = '1' and vsync_1 = '0' and vsync_cnt < 2) then
-                        vsync_cnt <= vsync_cnt + 1;
-                     elsif (vsync_cnt = 2 and vsync = '0' and vsync_1 = '1') then
+                     if (seen_active = '1' and vblank = '1' and vblank_1 = '0') then
                         sleep_rewind <= '1';
                         hold_timer   <= 0;
                         rew_state    <= REW_HOLD_FRAME;

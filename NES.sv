@@ -795,7 +795,7 @@ wire      corepaused;
 wire      refresh;
 wire      sleep_savestate;
 
-assign HDMI_FREEZE = corepaused;
+assign HDMI_FREEZE = use_composite ? corepaused : 1'b0;
 
 always_ff @(posedge clk) begin
 	pausecore <= sleep_savestate | (status[41] && OSD_STATUS && !ioctl_download && !reset_nes && !rewind_on);
@@ -1131,6 +1131,34 @@ wire [7:0] R,G,B;
 
 wire [1:0] nes_ce_video = corepaused ? videopause_ce : nes_ce;
 
+// 256x240 frame-hold BRAM (64 M10K blocks, 0 DSP) so HDMI_FREEZE stays 0 during
+// savestate/rewind pauses — delivering uninterrupted 60 Hz video to ascal & CRT/VGA.
+wire        fb_in_bounds = (scanline < 9'd240) && (cycle >= 9'd1) && (cycle <= 9'd256);
+wire [7:0]  fb_x         = cycle[7:0] - 8'd1;
+wire [15:0] fb_addr      = {scanline[7:0], fb_x};
+wire        fb_wr        = !corepaused && ce_pix && fb_in_bounds;
+
+(* ramstyle = "M10K, no_rw_check" *) reg [8:0] fb_mem [0:65535];
+reg  [8:0]  fb_q;
+reg         fb_in_bounds_d;
+reg  [5:0]  fb_border_color = 6'h0F;
+
+always @(posedge clk) begin
+	if (fb_wr)
+		fb_mem[fb_addr] <= {emphasis, color};
+	fb_q <= fb_mem[fb_addr];
+end
+
+always @(posedge clk) begin
+	fb_in_bounds_d <= fb_in_bounds;
+	if (!corepaused && ce_pix && (scanline == 9'd10) && (cycle == 9'd260)) begin
+		fb_border_color <= color;
+	end
+end
+
+wire [5:0] video_color    = corepaused ? (fb_in_bounds_d ? fb_q[5:0] : fb_border_color) : color;
+wire [2:0] video_emphasis = corepaused ? (fb_in_bounds_d ? fb_q[8:6] : 3'd0)            : emphasis;
+
 video video
 (
 	.*,
@@ -1139,10 +1167,11 @@ video video
 	.cnt(nes_ce_video),
 	.sys_type(effective_sys_type),
 	.vs_ppu_type(mapper_flags[48:45]),
-	.nes_hsync(nes_hsync),
-	.nes_hblank(nes_hblank),
-	.nes_vsync(nes_vsync),
-	.nes_vblank(nes_vblank),
+	.color(video_color),
+	.nes_hsync(corepaused ? 1'b0 : nes_hsync),
+	.nes_hblank(corepaused ? 1'b0 : nes_hblank),
+	.nes_vsync(corepaused ? 1'b0 : nes_vsync),
+	.nes_vblank(corepaused ? 1'b0 : nes_vblank),
 	.hold_reset(hold_reset),
 	.count_v(scanline),
 	.count_h(cycle),
@@ -1151,7 +1180,7 @@ video video
 	.load_color(pal_write && ioctl_download),
 	.load_color_data(pal_color),
 	.load_color_index(pal_index),
-	.emphasis(emphasis),
+	.emphasis(video_emphasis),
 	.reticle(~status[22] ? reticle : 2'b00),
 	.pal_video(pal_video)
 );
