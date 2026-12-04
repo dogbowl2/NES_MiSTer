@@ -24,6 +24,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Fast VHDL syntax check (GHDL)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ghdl
+          ghdl -a rtl/bus_savestates.vhd rtl/savestates.vhd rtl/statemanager.vhd
+          rm -f work-obj93.cf
+
       - name: Compile NES.qpf with Quartus Prime Lite 17.0.2
         run: |
           docker run --rm \
