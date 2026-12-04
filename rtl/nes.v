@@ -952,7 +952,7 @@ savestates savestates (
 
 	.load_done              (state_loaded),
 
-	.increaseSSHeaderCount  (increaseSSHeaderCount && (savestate_address >= 32'd58720256)),
+	.increaseSSHeaderCount  (increaseSSHeaderCount),
 	.save                   (savestate_savestate),
 	.load                   (savestate_loadstate),
 	.savestate_address      (savestate_address),
@@ -1006,6 +1006,7 @@ statemanager #(58720256, 33554432) statemanager (
 
 	.sleep_rewind        (sleep_rewind),
 	.vsync               (vblank),
+	.corepaused          (corepause_active),
 
 	.request_savestate   (savestate_savestate),
 	.request_loadstate   (savestate_loadstate),

@@ -113,6 +113,7 @@ architecture arch of savestates is
    signal mem_step            : unsigned(2 downto 0) := (others => '0');
    
    signal header_amount       : unsigned(31 downto 0) := to_unsigned(1, 32);
+   signal op_addr             : integer := 0;
    signal op_rewind           : std_logic := '0';
    signal op_has_chr          : std_logic := '0';
    signal op_chr_32k          : std_logic := '0';
@@ -200,6 +201,7 @@ begin
                   state                <= SAVE_WAITSETTLE;
                   settle               <= 0;
                   sleep_savestate      <= '1';
+                  op_addr              <= savestate_address;
                   op_rewind            <= is_rewind;
                   op_has_chr           <= rewind_has_chr;
                   op_chr_32k           <= rewind_chr_32k;
@@ -211,6 +213,7 @@ begin
                   state                <= LOAD_WAITSETTLE;
                   settle               <= 0;
                   sleep_savestate      <= '1';
+                  op_addr              <= savestate_address;
                   op_rewind            <= is_rewind;
                   op_has_chr           <= rewind_has_chr;
                   op_chr_32k           <= rewind_chr_32k;
@@ -228,7 +231,7 @@ begin
                   settle <= settle + 1;
                else
                   state            <= SAVEINTERNALS_WAIT;
-                  bus_out_Adr      <= std_logic_vector(to_unsigned(savestate_address + HEADERCOUNT, 26));
+                  bus_out_Adr      <= std_logic_vector(to_unsigned(op_addr + HEADERCOUNT, 26));
                   bus_out_rnw      <= '0';
                   BUS_adr          <= (others => '0');
                   count            <= 1;
@@ -269,7 +272,7 @@ begin
                   end if;
                else
                   state          <= SAVESIZEAMOUNT;
-                  bus_out_Adr    <= std_logic_vector(to_unsigned(savestate_address, 26));
+                  bus_out_Adr    <= std_logic_vector(to_unsigned(op_addr, 26));
                   bus_out_Din    <= active_header_magic & std_logic_vector(header_amount);
                   bus_out_ena    <= '1';
                   if (increaseSSHeaderCount = '0' or op_rewind = '1') then
@@ -326,7 +329,7 @@ begin
                   settle <= settle + 1;
                else
                   state                <= LOAD_HEADERAMOUNTCHECK;
-                  bus_out_Adr          <= std_logic_vector(to_unsigned(savestate_address, 26));
+                  bus_out_Adr          <= std_logic_vector(to_unsigned(op_addr, 26));
                   bus_out_rnw          <= '1';
                   bus_out_ena          <= '1';
                end if;
@@ -338,7 +341,7 @@ begin
                         header_amount     <= unsigned(bus_out_Dout(31 downto 0));
                      end if;
                      state                <= LOADINTERNALS_READ;
-                     bus_out_Adr          <= std_logic_vector(to_unsigned(savestate_address + HEADERCOUNT, 26));
+                     bus_out_Adr          <= std_logic_vector(to_unsigned(op_addr + HEADERCOUNT, 26));
                      bus_out_ena          <= '1';
                      BUS_adr              <= (others => '0');
                      count                <= 1;

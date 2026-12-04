@@ -363,10 +363,10 @@ wire       rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !
 wire       rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
 wire [7:0] rewind_level;
 
-// Clickless ~1.5 ms linear audio fade to/from mute during rewind or savestate pauses
+// Clickless ~1.5 ms linear audio fade to/from mute during rewind playback
 reg  [5:0] audio_gain = 6'd63;
 reg  [8:0] audio_fade_cnt = 9'd0;
-wire       audio_mute_req = rewind_active || sleep_savestate;
+wire       audio_mute_req = rewind_active;
 always @(posedge clk) begin
 	audio_fade_cnt <= audio_fade_cnt + 1'd1;
 	if (&audio_fade_cnt) begin
