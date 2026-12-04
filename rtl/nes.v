@@ -1005,7 +1005,8 @@ statemanager #(58720256, 33554432) statemanager (
 	.load                (load_state),
 
 	.sleep_rewind        (sleep_rewind),
-	.vsync               (vblank),
+	.vsync               (vsync),
+	.vblank              (vblank),
 	.corepaused          (corepause_active),
 
 	.request_savestate   (savestate_savestate),

@@ -24,6 +24,7 @@ entity statemanager is
       
       sleep_rewind        : out   std_logic := '0';
       vsync               : in    std_logic;  
+      vblank              : in    std_logic;
       corepaused          : in    std_logic;
       
       request_savestate   : out   std_logic := '0';
@@ -48,10 +49,10 @@ architecture arch of statemanager is
    constant CAPTURE_100MS      : integer :=  2147727;   -- 10 Hz (~51 s in 512 slots)
    constant CAPTURE_500MS      : integer := 10738636;   -- 2 Hz  (~256 s in 512 slots)
 
-   -- Post-frame visual pacing hold during rewind (after 1 full active frame has rendered)
-   constant HOLD_250MS         : integer :=   715909;   -- ~33 ms (~2 frames) -> ~10 FPS scrub
-   constant HOLD_100MS         : integer :=        1;   --   0 ms extra hold  -> ~15 FPS scrub
-   constant HOLD_500MS         : integer :=  1431818;   -- ~67 ms (~4 frames) -> ~7.5 FPS scrub
+   -- Post-frame visual pacing hold during rewind (after ascal HDMI buffer swap completes)
+   constant HOLD_250MS         : integer :=   536932;   -- ~25 ms -> ~9-10 FPS smooth scrub
+   constant HOLD_100MS         : integer :=        1;   --   0 ms -> ~11-12 FPS smooth scrub
+   constant HOLD_500MS         : integer :=  1073864;   -- ~50 ms -> ~7-8 FPS smooth scrub
 
    type t_rew_state is
    (
@@ -75,6 +76,7 @@ architecture arch of statemanager is
    signal rewind_large_1       : std_logic := '0';
    signal rewind_cadence_1     : std_logic_vector(1 downto 0) := "00";
    signal seen_active          : std_logic := '0';
+   signal vsync_cnt            : integer range 0 to 2 := 0;
    
    signal timer_rewind         : integer range 0 to CAPTURE_500MS := 0;
    signal hold_timer           : integer range 0 to HOLD_500MS := 0;
@@ -314,6 +316,7 @@ begin
                      rew_state <= REW_IDLE;
                   elsif (corepaused = '0') then
                      seen_active <= '0';
+                     vsync_cnt   <= 0;
                      rew_state   <= REW_RENDER_ONE;
                   end if;
 
@@ -322,11 +325,16 @@ begin
                   if (rewind_active = '0' or rewind_on = '0') then
                      rew_state <= REW_IDLE;
                   else
-                     -- Ensure we observe active video (vblank=0) and then freeze on the very next vblank rise
-                     if (vsync = '0') then
+                     -- Wait until PPU enters active video (vblank=0) so an old VBlank vsync at
+                     -- scanline 244 right after unpause is ignored, then keep HDMI_FREEZE=0 across
+                     -- 2 full rendered frames (freezing on vsync #2 falling edge = ~16.9 ms after
+                     -- frame #1's vsync) so MiSTer ascal is guaranteed to swap the HDMI display buffer.
+                     if (vblank = '0') then
                         seen_active <= '1';
                      end if;
-                     if (seen_active = '1' and vsync = '1' and vsync_1 = '0') then
+                     if (seen_active = '1' and vsync = '1' and vsync_1 = '0' and vsync_cnt < 2) then
+                        vsync_cnt <= vsync_cnt + 1;
+                     elsif (vsync_cnt = 2 and vsync = '0' and vsync_1 = '1') then
                         sleep_rewind <= '1';
                         hold_timer   <= 0;
                         rew_state    <= REW_HOLD_FRAME;
