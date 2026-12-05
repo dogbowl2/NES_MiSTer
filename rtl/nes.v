@@ -177,7 +177,15 @@ module NES(
 	output        SAVE_out_rnw,   // read = 1, write = 0
 	output        SAVE_out_ena,   // one cycle high for each action
 	output  [7:0] SAVE_out_be,
-	input         SAVE_out_done   // should be one cycle high when write is done or read value is valid
+	input         SAVE_out_done,  // should be one cycle high when write is done or read value is valid
+
+	// SDRAM write snoop ports for zero-hitch shadow-BRAM rewind capture
+	input  [24:0] snoop_ch0_addr,
+	input         snoop_ch0_wr,
+	input   [7:0] snoop_ch0_din,
+	input  [24:0] snoop_ch2_addr,
+	input         snoop_ch2_wr,
+	input   [7:0] snoop_ch2_din
 );
 
 
@@ -292,6 +300,10 @@ wire       evenframe_paused;
 assign corepaused = corepause_active;
 assign refresh    = corepause_active_delay && ppu_ce_pause;
 
+wire shadow_snap_req;
+wire shadow_snap_hold;
+wire shadow_snap_can_enter;
+
 always @(posedge clk) begin
 	if (reset_nes) hold_reset <= 1;
 	if (cpu_ce) hold_reset <= 0;
@@ -361,6 +373,13 @@ always @(posedge clk) begin
 			cpu_tick_count    <= 0;
 			corepause_active  <= 1;
 			div_ppu_pause     <= div_ppu + 3'd1;
+		end else if (shadow_snap_hold || (shadow_snap_req && shadow_snap_can_enter)) begin
+			// Atomic 264-clock (12.29 us) VBlank micro-freeze for zero-hitch shadow capture.
+			// Holds div_cpu=2, div_ppu=2, div_sys=1 so ce_pix stays 0 and releases 100% phase-locked.
+			div_cpu           <= 5'd2;
+			div_ppu           <= 3'd2;
+			div_sys           <= 2'd1;
+			cpu_tick_count    <= 3'd0;
 		end
 
 		if (corepause_active) begin
@@ -900,9 +919,68 @@ wire savestate_is_rewind;
 wire [31:0] savestate_address;
 wire savestate_busy;
 
-wire rewind_has_chr   = mapper_flags[15];
-wire rewind_chr_32k   = chr_mask[2]; // >8 KiB CHR-RAM (16K/32K)
-wire rewind_full_cram = (mapper_flags[7:0] == 8'h14) || (mapper_flags[7:0] == 8'h05) || mapper_flags[16];
+wire [11:0] rewind_mapper = {mapper_flags[20:17], mapper_flags[7:0]};
+
+wire rewind_has_chr   = mapper_flags[15] ||
+                        (rewind_mapper == 12'd20) ||   // FDS (hardcodes 8 KiB CHR-RAM)
+                        (rewind_mapper == 12'd13);     // CPROM (16 KiB CHR-RAM)
+
+wire rewind_chr_32k   = chr_mask[2] ||
+                        (rewind_mapper == 12'd13);     // CPROM (16 KiB CHR-RAM even under iNES 1.0)
+
+wire rewind_full_cram = (rewind_mapper == 12'd20)  ||  // FDS (256K disk/WRAM + FDS audio MAPRAM)
+                        (rewind_mapper == 12'd5)   ||  // MMC5 (64K WRAM + 1K ExRAM MAPRAM)
+                        (rewind_mapper == 12'd19)  ||  // Namco 163 (128B audio MAPRAM)
+                        (rewind_mapper == 12'd31)  ||  // NSF / FDS audio MAPRAM
+                        (rewind_mapper == 12'd547) ||  // VRC5 (2K MAPRAM)
+                        (rewind_mapper == 12'd119) ||  // TQROM (CHR-RAM mapped in top of CARTRAM)
+                        (rewind_mapper == 12'd74)  ||  // MMC3 CHR-RAM variant (top of CARTRAM)
+                        (rewind_mapper == 12'd191) ||  // MMC3 CHR-RAM variant
+                        (rewind_mapper == 12'd192) ||  // MMC3 CHR-RAM variant
+                        (rewind_mapper == 12'd194) ||  // MMC3 CHR-RAM variant
+                        (rewind_mapper == 12'd195) ||  // MMC3 CHR-RAM variant
+                        mapper_flags[16]           ||  // 4-screen nametable RAM (top of CARTRAM)
+                        vs_mode                    ||  // Vs. System 4-screen RAM (top of CARTRAM)
+                        (mapper_flags[35] && (mapper_flags[29:26] >= 4'd10 || mapper_flags[34:31] >= 4'd10)); // NES 2.0 >32K PRG-RAM
+
+// Zero-hitch shadow-BRAM capture wires (active only on standard cart rewind saves)
+wire        shadow_busy;
+wire  [9:0] shadow_bus_adr;
+wire        shadow_bus_active;
+wire  [7:0] shadow_oam_addr;
+wire        shadow_oam_rden;
+wire [63:0] shadow_ddram_din;
+wire [25:0] shadow_ddram_adr;
+wire        shadow_ddram_ena;
+wire  [7:0] shadow_ddram_be;
+
+wire  [9:0] ss_bus_adr;
+wire [63:0] ss_ddram_din;
+wire [25:0] ss_ddram_adr;
+wire        ss_ddram_rnw;
+wire        ss_ddram_ena;
+wire  [7:0] ss_ddram_be;
+
+assign shadow_snap_can_enter = (div_cpu == 5'd1) && (div_ppu == 3'd1) && (div_sys == 2'd0) &&
+                               (cpu_tick_count == 3'd0) && ~freeze_clocks && ~corepause_active &&
+                               ~pausecore && ~pause_cpu && cpu_Instrnew &&
+                               (scanline_ppu >= 9'd250) && (scanline_ppu <= 9'd258) &&
+                               (ppu_cycle < 9'd250);
+
+wire use_shadow_save = savestate_is_rewind && ~rewind_full_cram;
+wire ss_save_req     = savestate_savestate && ~use_shadow_save;
+wire shadow_save_req = savestate_savestate &&  use_shadow_save;
+
+assign SaveStateBus_Adr = shadow_bus_active ? shadow_bus_adr : ss_bus_adr;
+
+assign SAVE_out_Din = shadow_busy ? shadow_ddram_din : ss_ddram_din;
+assign SAVE_out_Adr = shadow_busy ? shadow_ddram_adr : ss_ddram_adr;
+assign SAVE_out_rnw = shadow_busy ? 1'b0             : ss_ddram_rnw;
+assign SAVE_out_ena = shadow_busy ? shadow_ddram_ena : ss_ddram_ena;
+assign SAVE_out_be  = shadow_busy ? shadow_ddram_be  : ss_ddram_be;
+
+wire ss_ddram_done     = shadow_busy ? 1'b0          : SAVE_out_done;
+wire shadow_ddram_done = shadow_busy ? SAVE_out_done : 1'b0;
 
 wire [63:0] SS_TOP;
 wire [63:0] SS_TOP_BACK;
@@ -920,8 +998,8 @@ assign Savestate_SDRAMRdEn      = Savestate_RAMRdEn && (Savestate_RAMType > 1);
 assign Savestate_SDRAMWrEn      = Savestate_RAMWrEn && (Savestate_RAMType > 1);
 assign Savestate_SDRAMWriteData = Savestate_RAMWriteData;
 
-wire [7:0] Savestate_OAMAddr      = Savestate_RAMAddr[7:0];
-wire       Savestate_OAMRdEn      = Savestate_RAMRdEn && (Savestate_RAMType == 0);
+wire [7:0] Savestate_OAMAddr      = shadow_oam_rden ? shadow_oam_addr : Savestate_RAMAddr[7:0];
+wire       Savestate_OAMRdEn      = shadow_oam_rden ? 1'b1 : (Savestate_RAMRdEn && (Savestate_RAMType == 0));
 wire       Savestate_OAMWrEn      = Savestate_RAMWrEn && (Savestate_RAMType == 0);
 wire [7:0] Savestate_OAMWriteData = Savestate_RAMWriteData;
 wire [7:0] Savestate_OAMReadData;
@@ -953,7 +1031,7 @@ savestates savestates (
 	.load_done              (state_loaded),
 
 	.increaseSSHeaderCount  (increaseSSHeaderCount),
-	.save                   (savestate_savestate),
+	.save                   (ss_save_req),
 	.load                   (savestate_loadstate),
 	.savestate_address      (savestate_address),
 	.savestate_busy         (savestate_busy),
@@ -966,7 +1044,7 @@ savestates savestates (
 	.paused                 (corepause_active_delay),
 
 	.BUS_Din                (SaveStateBus_Din),
-	.BUS_Adr                (SaveStateBus_Adr),
+	.BUS_Adr                (ss_bus_adr),
 	.BUS_wren               (SaveStateBus_wren),
 	.BUS_rst                (SaveStateBus_rst),
 	.BUS_Dout               (SaveStateBus_Dout),
@@ -982,13 +1060,53 @@ savestates savestates (
 	.Save_RAMReadData       (Savestate_RAMReadData),
 	.Save_RAMType           (Savestate_RAMType),
 
-	.bus_out_Din            (SAVE_out_Din),
+	.bus_out_Din            (ss_ddram_din),
 	.bus_out_Dout           (SAVE_out_Dout),
-	.bus_out_Adr            (SAVE_out_Adr),
-	.bus_out_rnw            (SAVE_out_rnw),
-	.bus_out_ena            (SAVE_out_ena),
-	.bus_out_be             (SAVE_out_be),
-	.bus_out_done           (SAVE_out_done)
+	.bus_out_Adr            (ss_ddram_adr),
+	.bus_out_rnw            (ss_ddram_rnw),
+	.bus_out_ena            (ss_ddram_ena),
+	.bus_out_be             (ss_ddram_be),
+	.bus_out_done           (ss_ddram_done)
+);
+
+rewind_shadow rewind_shadow (
+	.clk            (clk),
+	.reset          (reset_nes),
+
+	.save_req       (shadow_save_req),
+	.rewind_on      (rewind_on),
+	.savestate_addr (savestate_address[25:0]),
+	.rewind_has_chr (rewind_has_chr),
+	.rewind_chr_32k (rewind_chr_32k),
+	.busy           (shadow_busy),
+
+	.snap_can_enter (shadow_snap_can_enter),
+	.snap_req       (shadow_snap_req),
+	.snap_hold      (shadow_snap_hold),
+
+	.bus_adr        (shadow_bus_adr),
+	.bus_active     (shadow_bus_active),
+	.bus_dout       (SaveStateBus_Dout),
+
+	.oam_addr       (shadow_oam_addr),
+	.oam_rden       (shadow_oam_rden),
+	.oam_rdata      (Savestate_OAMReadData),
+
+	.ch0_addr       (snoop_ch0_addr),
+	.ch0_wr         (snoop_ch0_wr),
+	.ch0_din        (snoop_ch0_din),
+	.ch1_addr       (cpumem_addr),
+	.ch1_wr         (cpumem_write),
+	.ch1_din        (cpumem_dout),
+	.ch2_addr       (snoop_ch2_addr),
+	.ch2_wr         (snoop_ch2_wr),
+	.ch2_din        (snoop_ch2_din),
+
+	.ddram_din      (shadow_ddram_din),
+	.ddram_adr      (shadow_ddram_adr),
+	.ddram_ena      (shadow_ddram_ena),
+	.ddram_be       (shadow_ddram_be),
+	.ddram_done     (shadow_ddram_done)
 );
 
 statemanager #(58720256, 33554432) statemanager (
@@ -1013,7 +1131,7 @@ statemanager #(58720256, 33554432) statemanager (
 	.request_loadstate   (savestate_loadstate),
 	.request_is_rewind   (savestate_is_rewind),
 	.request_address     (savestate_address),
-	.request_busy        (savestate_busy),
+	.request_busy        (savestate_busy | shadow_busy),
 
 	.rewind_level        (rewind_level)
 );

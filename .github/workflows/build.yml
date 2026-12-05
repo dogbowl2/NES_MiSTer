@@ -24,12 +24,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fast VHDL syntax check (GHDL)
+      - name: Fast RTL simulation testbenches (GHDL + Icarus Verilog)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ghdl
-          ghdl -a rtl/bus_savestates.vhd rtl/savestates.vhd rtl/statemanager.vhd
-          rm -f work-obj93.cf
+          sudo apt-get install -y -qq ghdl iverilog
+          ghdl -a rtl/bus_savestates.vhd rtl/savestates.vhd rtl/statemanager.vhd sim/tb_rewind.vhd
+          ghdl -e tb_rewind
+          ghdl -r tb_rewind --assert-level=error
+          rm -f work-obj93.cf tb_rewind *.o
+          iverilog -g2012 -o tb_rewind_shadow.vvp rtl/rewind_shadow.sv sim/tb_rewind_shadow.sv
+          vvp tb_rewind_shadow.vvp
+          rm -f tb_rewind_shadow.vvp
 
       - name: Compile NES.qpf with Quartus Prime Lite 17.0.2
         run: |

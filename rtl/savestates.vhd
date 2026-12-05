@@ -140,7 +140,11 @@ begin
       if (savetype_counter < SAVETYPESCOUNT) then
          cur_region_size <= savetypes(savetype_counter).SIZE;
          if (op_rewind = '1') then
-            if (savetype_counter = 2) then -- CHR
+            if (savetype_counter = 1) then    -- MAPPER BRAM (only MMC5/FDS/N163/VRC5 use it)
+               if (op_full_cram = '0') then
+                  cur_region_size <= 0;       -- Skip on standard carts (matches rewind_shadow)
+               end if;
+            elsif (savetype_counter = 2) then -- CHR
                if (op_has_chr = '0') then
                   cur_region_size <= 0;     -- CHR-ROM is immutable, skip
                elsif (op_chr_32k = '1') then
@@ -152,7 +156,7 @@ begin
                if (op_full_cram = '0') then
                   cur_region_size <= 32768; -- Covers 8/16/32 KiB PRG-RAM
                else
-                  cur_region_size <= 262144; -- Full 256 KiB for FDS / MMC5 / 4-screen
+                  cur_region_size <= 262144; -- Full 256 KiB for FDS / MMC5 / 4-screen / TQROM
                end if;
             end if;
          end if;

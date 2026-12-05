@@ -914,7 +914,14 @@ NES nes (
 	.SAVE_out_rnw            (ss_rnw),           // read = 1, write = 0
 	.SAVE_out_ena            (ss_req),           // one cycle high for each action
 	.SAVE_out_be             (ss_be),
-	.SAVE_out_done           (ss_ack)            // should be one cycle high when write is done or read value is valid
+	.SAVE_out_done           (ss_ack),           // should be one cycle high when write is done or read value is valid
+
+	.snoop_ch0_addr          (ch0_addr),
+	.snoop_ch0_wr            (ch0_wr),
+	.snoop_ch0_din           (ch0_din),
+	.snoop_ch2_addr          (ch2_addr),
+	.snoop_ch2_wr            (ch2_wr),
+	.snoop_ch2_din           (ch2_din)
 );
 
 wire [24:0] cpu_addr;
@@ -980,6 +987,10 @@ always @(posedge clk) begin
 	end
 end
 
+wire [24:0] ch0_addr = (downloading | loader_busy) ? loader_addr_mem       : {3'b0, ppu_addr};
+wire        ch0_wr   =                               loader_write_mem      | ppu_write;
+wire  [7:0] ch0_din  = (downloading | loader_busy) ? loader_write_data_mem : ppu_dout;
+
 wire [24:0] ch2_addr = sleep_savestate ? Savestate_SDRAMAddr :
                        mapper_has_flashsaves ? {6'b000000, save_addr} : // PRG-ROM
                        {7'b0001111, save_addr[17:0]};                   // CARTRAM
@@ -998,10 +1009,10 @@ sdram sdram
 	.init       ( !clock_locked   ),
 
 	// cpu/chipset interface
-	.ch0_addr   (  (downloading | loader_busy) ? loader_addr_mem       : {3'b0, ppu_addr}  ),
-	.ch0_wr     (                                loader_write_mem      | ppu_write ),
-	.ch0_din    (  (downloading | loader_busy) ? loader_write_data_mem : ppu_dout  ),
-	.ch0_rd     ( ~(downloading | loader_busy)                         & ppu_read  ),
+	.ch0_addr   ( ch0_addr ),
+	.ch0_wr     ( ch0_wr   ),
+	.ch0_din    ( ch0_din  ),
+	.ch0_rd     ( ~(downloading | loader_busy) & ppu_read  ),
 	.ch0_dout   ( ppu_din   ),
 	.ch0_busy   ( ),
 
