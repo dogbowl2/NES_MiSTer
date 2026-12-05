@@ -1265,12 +1265,15 @@ wire [7:0] vid_r = use_composite ? comp_r : R;
 wire [7:0] vid_g = use_composite ? comp_g : G;
 wire [7:0] vid_b = use_composite ? comp_b : B;
 
-// Temporary live telemetry strip above the rewind bar (visible only while Rewind is held):
-// Row 1 (scanlines 204..207, 16 cells x 10px): [31:24]=savestatepos (green) | [23:16]=op_addr slot (yellow)
-// Row 2 (scanlines 198..201, 16 cells x 10px): [15]=hdr_ok (green/red) | [14:11]=load_cnt (magenta) |
-//                                              [10:8]=rew_state (orange) | [7:0]=SMB1 TIME BCD from DDR3 (white)
-wire       dbg_row1 = rewind_active && (scanline >= 9'd204) && (scanline <= 9'd207) && (cycle >= 9'd47) && (cycle <= 9'd206);
-wire       dbg_row2 = rewind_active && (scanline >= 9'd198) && (scanline <= 9'd201) && (cycle >= 9'd47) && (cycle <= 9'd206);
+// Temporary Build #8 live telemetry strip (visible whenever Rewind Capture is On):
+// Live play (rewind_active=0):
+//   Row 1 (204..207): [31:24]=savestatepos (green) | [23:16]=save_seq (cyan)
+//   Row 2 (198..201): [15]=busy (red) | [14]=paused (yellow) | [13:12]=cadence (magenta) | [11:8]=timer_hi (orange) | [7:0]=save_time_bcd (white)
+// Rewind held (rewind_active=1):
+//   Row 1 (204..207): [31:24]=savestatepos (green) | [23:16]=hdr_slot from DDR3 (yellow)
+//   Row 2 (198..201): [15:8]=hdr_seq from DDR3 (cyan) | [7:0]=load_time_bcd from DDR3 (white)
+wire       dbg_row1 = rewind_on && (scanline >= 9'd204) && (scanline <= 9'd207) && (cycle >= 9'd47) && (cycle <= 9'd206);
+wire       dbg_row2 = rewind_on && (scanline >= 9'd198) && (scanline <= 9'd201) && (cycle >= 9'd47) && (cycle <= 9'd206);
 wire       dbg_any  = dbg_row1 || dbg_row2;
 wire [7:0] dbg_x    = cycle[7:0] - 8'd47; // 0..159 -> 16 cells of 10px each
 wire [3:0] dbg_col  = (dbg_x >= 8'd150) ? 4'd15 : (dbg_x >= 8'd140) ? 4'd14 : (dbg_x >= 8'd130) ? 4'd13 :
@@ -1283,23 +1286,29 @@ wire       dbg_pix  = dbg_any && (dbg_cell_x >= 8'd1) && (dbg_cell_x <= 8'd8);
 wire [3:0] dbg_bit  = 4'd15 - dbg_col; // MSB on left, LSB on right
 wire       dbg_val  = dbg_row1 ? rewind_dbg[{1'b1, dbg_bit}] : rewind_dbg[{1'b0, dbg_bit}];
 wire [7:0] dbg_r    = !dbg_pix ? 8'h10 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? (dbg_val ? 8'h20 : 8'h18) : (dbg_val ? 8'hFF : 8'h18)) :
-                      (dbg_col == 4'd0) ? (dbg_val ? 8'h00 : 8'hFF) :
-                      (dbg_col <  4'd5) ? (dbg_val ? 8'hFF : 8'h18) :
-                      (dbg_col <  4'd8) ? (dbg_val ? 8'hFF : 8'h18) :
-                                          (dbg_val ? 8'hFF : 8'h18);
+                      !dbg_val ? 8'h18 :
+                      dbg_row1 ? (dbg_col < 4'd8 ? 8'h20 : (rewind_active ? 8'hFF : 8'h20)) :
+                      rewind_active ? (dbg_col < 4'd8 ? 8'h20 : 8'hFF) :
+                      (dbg_col == 4'd0) ? 8'hFF :
+                      (dbg_col == 4'd1) ? 8'hFF :
+                      (dbg_col <  4'd4) ? 8'hFF :
+                      (dbg_col <  4'd8) ? 8'hFF : 8'hFF;
 wire [7:0] dbg_g    = !dbg_pix ? 8'h10 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? (dbg_val ? 8'hFF : 8'h18) : (dbg_val ? 8'hF0 : 8'h18)) :
-                      (dbg_col == 4'd0) ? (dbg_val ? 8'hFF : 8'h00) :
-                      (dbg_col <  4'd5) ? (dbg_val ? 8'h30 : 8'h18) :
-                      (dbg_col <  4'd8) ? (dbg_val ? 8'h90 : 8'h18) :
-                                          (dbg_val ? 8'hFF : 8'h18);
+                      !dbg_val ? 8'h18 :
+                      dbg_row1 ? (dbg_col < 4'd8 ? 8'hFF : (rewind_active ? 8'hF0 : 8'hE8)) :
+                      rewind_active ? (dbg_col < 4'd8 ? 8'hE8 : 8'hFF) :
+                      (dbg_col == 4'd0) ? 8'h20 :
+                      (dbg_col == 4'd1) ? 8'hF0 :
+                      (dbg_col <  4'd4) ? 8'h30 :
+                      (dbg_col <  4'd8) ? 8'h90 : 8'hFF;
 wire [7:0] dbg_b    = !dbg_pix ? 8'h10 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? (dbg_val ? 8'h40 : 8'h18) : (dbg_val ? 8'h00 : 8'h18)) :
-                      (dbg_col == 4'd0) ? 8'h00 :
-                      (dbg_col <  4'd5) ? (dbg_val ? 8'hFF : 8'h18) :
-                      (dbg_col <  4'd8) ? 8'h00 :
-                                          (dbg_val ? 8'hFF : 8'h18);
+                      !dbg_val ? 8'h18 :
+                      dbg_row1 ? (dbg_col < 4'd8 ? 8'h40 : (rewind_active ? 8'h00 : 8'hFF)) :
+                      rewind_active ? (dbg_col < 4'd8 ? 8'hFF : 8'hFF) :
+                      (dbg_col == 4'd0) ? 8'h20 :
+                      (dbg_col == 4'd1) ? 8'h00 :
+                      (dbg_col <  4'd4) ? 8'hFF :
+                      (dbg_col <  4'd8) ? 8'h00 : 8'hFF;
 
 wire [7:0] out_r = dbg_any ? dbg_r : bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'h28 : bar_box ? {2'b00, vid_r[7:2]} : vid_r;
 wire [7:0] out_g = dbg_any ? dbg_g : bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hD8 : bar_box ? {2'b00, vid_g[7:2]} : vid_g;

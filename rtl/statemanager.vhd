@@ -35,7 +35,7 @@ entity statemanager is
 
       rewind_level        : out   std_logic_vector(7 downto 0) := (others => '0');
       dbg_pos             : out   std_logic_vector(7 downto 0) := (others => '0');
-      dbg_state           : out   std_logic_vector(2 downto 0) := (others => '0')
+      dbg_timer_hi        : out   std_logic_vector(3 downto 0) := (others => '0')
    );
 end entity;
 
@@ -93,6 +93,7 @@ architecture arch of statemanager is
    signal hold_limit_val       : integer range HOLD_100MS to HOLD_500MS;
    signal rewind_slot_addr     : integer;
    signal savestatepos_u       : unsigned(8 downto 0);
+   signal timer_rewind_u       : unsigned(23 downto 0);
 
    -- 8-cycle shift-subtract divider for exact 0..160 px bar scaling (0 DSP blocks)
    signal div_busy             : std_logic := '0';
@@ -108,14 +109,11 @@ begin
    max_slots <= 128 when rewind_large = '1' else 512;
 
    savestatepos_u <= to_unsigned(savestatepos, 9);
+   timer_rewind_u <= to_unsigned(timer_rewind, 24);
    dbg_pos        <= std_logic_vector(savestatepos_u(7 downto 0));
-   with rew_state select dbg_state <=
-      "000" when REW_IDLE,
-      "001" when REW_ISSUE_LOAD,
-      "010" when REW_WAIT_LOAD,
-      "011" when REW_WAIT_UNPAUSE,
-      "100" when REW_RENDER_ONE,
-      "101" when REW_HOLD_FRAME;
+   dbg_timer_hi   <= std_logic_vector(timer_rewind_u(20 downto 17)) when rewind_cadence = "01" else
+                     std_logic_vector(timer_rewind_u(23 downto 20)) when rewind_cadence = "10" else
+                     std_logic_vector(timer_rewind_u(22 downto 19));
 
    -- Constant power-of-2 stride multiplies synthesize to pure wire shifts (0 DSP blocks)
    rewind_slot_addr <= Softmap_Rewind_ADDR + (savestatepos * REWIND_SLOT_LARGE) when rewind_large = '1' else

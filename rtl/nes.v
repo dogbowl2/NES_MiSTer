@@ -946,12 +946,15 @@ assign SaveStateExt_load = loading_savestate;
 
 
 wire [7:0] dbg_pos;
-wire [2:0] dbg_state;
-wire [7:0] dbg_op_slot;
-wire       dbg_hdr_ok;
-wire [3:0] dbg_load_cnt;
+wire [3:0] dbg_timer_hi;
+wire [7:0] dbg_save_seq;
+wire [7:0] dbg_save_time_bcd;
+wire [7:0] dbg_hdr_seq;
+wire [7:0] dbg_hdr_slot;
 wire [7:0] dbg_time_bcd;
-assign rewind_dbg = {dbg_pos, dbg_op_slot, dbg_hdr_ok, dbg_load_cnt, dbg_state, dbg_time_bcd};
+assign rewind_dbg = rewind_active
+	? {dbg_pos, dbg_hdr_slot, dbg_hdr_seq, dbg_time_bcd}
+	: {dbg_pos, dbg_save_seq, savestate_busy, corepause_active, rewind_cadence, dbg_timer_hi, dbg_save_time_bcd};
 
 savestates savestates (
 	.clk                    (clk),
@@ -999,9 +1002,10 @@ savestates savestates (
 	.bus_out_be             (SAVE_out_be),
 	.bus_out_done           (SAVE_out_done),
 
-	.dbg_op_slot            (dbg_op_slot),
-	.dbg_hdr_ok             (dbg_hdr_ok),
-	.dbg_load_cnt           (dbg_load_cnt),
+	.dbg_save_seq           (dbg_save_seq),
+	.dbg_save_time_bcd      (dbg_save_time_bcd),
+	.dbg_hdr_seq            (dbg_hdr_seq),
+	.dbg_hdr_slot           (dbg_hdr_slot),
 	.dbg_time_bcd           (dbg_time_bcd)
 );
 
@@ -1031,7 +1035,7 @@ statemanager #(58720256, 33554432) statemanager (
 
 	.rewind_level        (rewind_level),
 	.dbg_pos             (dbg_pos),
-	.dbg_state           (dbg_state)
+	.dbg_timer_hi        (dbg_timer_hi)
 );
 
 assign sleep_savestate = sleep_rewind | sleep_savestates;
