@@ -362,7 +362,6 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 wire       rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !type_nsf && !ioctl_download;
 wire       rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
 wire [7:0] rewind_level;
-wire [31:0] rewind_dbg;
 
 // Clickless ~1.5 ms linear audio fade to/from mute during rewind playback
 reg  [5:0] audio_gain = 6'd63;
@@ -895,7 +894,6 @@ NES nes (
 	.rewind_active           (rewind_active),
 	.rewind_cadence          (status[90:89]),
 	.rewind_level            (rewind_level),
-	.rewind_dbg              (rewind_dbg),
 
 	.Savestate_SDRAMAddr     (Savestate_SDRAMAddr     ),
 	.Savestate_SDRAMRdEn     (Savestate_SDRAMRdEn     ),
@@ -1265,54 +1263,9 @@ wire [7:0] vid_r = use_composite ? comp_r : R;
 wire [7:0] vid_g = use_composite ? comp_g : G;
 wire [7:0] vid_b = use_composite ? comp_b : B;
 
-// Temporary Build #8 live telemetry strip (visible whenever Rewind Capture is On):
-// Live play (rewind_active=0):
-//   Row 1 (204..207): [31:24]=savestatepos (green) | [23:16]=save_seq (cyan)
-//   Row 2 (198..201): [15]=busy (red) | [14]=paused (yellow) | [13:12]=cadence (magenta) | [11:8]=timer_hi (orange) | [7:0]=save_time_bcd (white)
-// Rewind held (rewind_active=1):
-//   Row 1 (204..207): [31:24]=savestatepos (green) | [23:16]=hdr_slot from DDR3 (yellow)
-//   Row 2 (198..201): [15:8]=hdr_seq from DDR3 (cyan) | [7:0]=load_time_bcd from DDR3 (white)
-wire       dbg_row1 = rewind_on && (scanline >= 9'd204) && (scanline <= 9'd207) && (cycle >= 9'd47) && (cycle <= 9'd206);
-wire       dbg_row2 = rewind_on && (scanline >= 9'd198) && (scanline <= 9'd201) && (cycle >= 9'd47) && (cycle <= 9'd206);
-wire       dbg_any  = dbg_row1 || dbg_row2;
-wire [7:0] dbg_x    = cycle[7:0] - 8'd47; // 0..159 -> 16 cells of 10px each
-wire [3:0] dbg_col  = (dbg_x >= 8'd150) ? 4'd15 : (dbg_x >= 8'd140) ? 4'd14 : (dbg_x >= 8'd130) ? 4'd13 :
-                      (dbg_x >= 8'd120) ? 4'd12 : (dbg_x >= 8'd110) ? 4'd11 : (dbg_x >= 8'd100) ? 4'd10 :
-                      (dbg_x >= 8'd90)  ? 4'd9  : (dbg_x >= 8'd80)  ? 4'd8  : (dbg_x >= 8'd70)  ? 4'd7  :
-                      (dbg_x >= 8'd60)  ? 4'd6  : (dbg_x >= 8'd50)  ? 4'd5  : (dbg_x >= 8'd40)  ? 4'd4  :
-                      (dbg_x >= 8'd30)  ? 4'd3  : (dbg_x >= 8'd20)  ? 4'd2  : (dbg_x >= 8'd10)  ? 4'd1  : 4'd0;
-wire [7:0] dbg_cell_x = dbg_x - ({1'b0, dbg_col, 3'b0} + {3'b0, dbg_col, 1'b0});
-wire       dbg_pix  = dbg_any && (dbg_cell_x >= 8'd1) && (dbg_cell_x <= 8'd8);
-wire [3:0] dbg_bit  = 4'd15 - dbg_col; // MSB on left, LSB on right
-wire       dbg_val  = dbg_row1 ? rewind_dbg[{1'b1, dbg_bit}] : rewind_dbg[{1'b0, dbg_bit}];
-wire [7:0] dbg_r    = !dbg_pix ? 8'h10 :
-                      !dbg_val ? 8'h18 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? 8'h20 : (rewind_active ? 8'hFF : 8'h20)) :
-                      rewind_active ? (dbg_col < 4'd8 ? 8'h20 : 8'hFF) :
-                      (dbg_col == 4'd0) ? 8'hFF :
-                      (dbg_col == 4'd1) ? 8'hFF :
-                      (dbg_col <  4'd4) ? 8'hFF :
-                      (dbg_col <  4'd8) ? 8'hFF : 8'hFF;
-wire [7:0] dbg_g    = !dbg_pix ? 8'h10 :
-                      !dbg_val ? 8'h18 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? 8'hFF : (rewind_active ? 8'hF0 : 8'hE8)) :
-                      rewind_active ? (dbg_col < 4'd8 ? 8'hE8 : 8'hFF) :
-                      (dbg_col == 4'd0) ? 8'h20 :
-                      (dbg_col == 4'd1) ? 8'hF0 :
-                      (dbg_col <  4'd4) ? 8'h30 :
-                      (dbg_col <  4'd8) ? 8'h90 : 8'hFF;
-wire [7:0] dbg_b    = !dbg_pix ? 8'h10 :
-                      !dbg_val ? 8'h18 :
-                      dbg_row1 ? (dbg_col < 4'd8 ? 8'h40 : (rewind_active ? 8'h00 : 8'hFF)) :
-                      rewind_active ? (dbg_col < 4'd8 ? 8'hFF : 8'hFF) :
-                      (dbg_col == 4'd0) ? 8'h20 :
-                      (dbg_col == 4'd1) ? 8'h00 :
-                      (dbg_col <  4'd4) ? 8'hFF :
-                      (dbg_col <  4'd8) ? 8'h00 : 8'hFF;
-
-wire [7:0] out_r = dbg_any ? dbg_r : bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'h28 : bar_box ? {2'b00, vid_r[7:2]} : vid_r;
-wire [7:0] out_g = dbg_any ? dbg_g : bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hD8 : bar_box ? {2'b00, vid_g[7:2]} : vid_g;
-wire [7:0] out_b = dbg_any ? dbg_b : bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hFF : bar_box ? {2'b00, vid_b[7:2]} : vid_b;
+wire [7:0] out_r = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'h28 : bar_box ? {2'b00, vid_r[7:2]} : vid_r;
+wire [7:0] out_g = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hD8 : bar_box ? {2'b00, vid_g[7:2]} : vid_g;
+wire [7:0] out_b = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hFF : bar_box ? {2'b00, vid_b[7:2]} : vid_b;
 
 video_mixer #(.LINE_LENGTH(260), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (

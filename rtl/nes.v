@@ -149,7 +149,6 @@ module NES(
 	input         rewind_active,
 	input  [1:0]  rewind_cadence,
 	output [7:0]  rewind_level,
-	output [31:0] rewind_dbg,
 
 	output        hsync,
 	output        hblank,
@@ -945,17 +944,6 @@ assign SaveStateExt_rst  = SaveStateBus_rst;
 assign SaveStateExt_load = loading_savestate;
 
 
-wire [7:0] dbg_pos;
-wire [3:0] dbg_timer_hi;
-wire [7:0] dbg_save_seq;
-wire [7:0] dbg_save_time_bcd;
-wire [7:0] dbg_hdr_seq;
-wire [7:0] dbg_hdr_slot;
-wire [7:0] dbg_time_bcd;
-assign rewind_dbg = rewind_active
-	? {dbg_pos, dbg_hdr_slot, dbg_hdr_seq, dbg_time_bcd}
-	: {dbg_pos, dbg_save_seq, savestate_busy, corepause_active, rewind_cadence, dbg_timer_hi, dbg_save_time_bcd};
-
 savestates savestates (
 	.clk                    (clk),
 	.reset_in               (reset_nes),
@@ -1000,13 +988,7 @@ savestates savestates (
 	.bus_out_rnw            (SAVE_out_rnw),
 	.bus_out_ena            (SAVE_out_ena),
 	.bus_out_be             (SAVE_out_be),
-	.bus_out_done           (SAVE_out_done),
-
-	.dbg_save_seq           (dbg_save_seq),
-	.dbg_save_time_bcd      (dbg_save_time_bcd),
-	.dbg_hdr_seq            (dbg_hdr_seq),
-	.dbg_hdr_slot           (dbg_hdr_slot),
-	.dbg_time_bcd           (dbg_time_bcd)
+	.bus_out_done           (SAVE_out_done)
 );
 
 statemanager #(58720256, 33554432) statemanager (
@@ -1023,7 +1005,7 @@ statemanager #(58720256, 33554432) statemanager (
 	.load                (load_state),
 
 	.sleep_rewind        (sleep_rewind),
-	.vsync               (vsync),
+	.frame_top           (scanline_ppu == 9'd0),
 	.vblank              (vblank),
 	.corepaused          (corepause_active),
 
@@ -1033,9 +1015,7 @@ statemanager #(58720256, 33554432) statemanager (
 	.request_address     (savestate_address),
 	.request_busy        (savestate_busy),
 
-	.rewind_level        (rewind_level),
-	.dbg_pos             (dbg_pos),
-	.dbg_timer_hi        (dbg_timer_hi)
+	.rewind_level        (rewind_level)
 );
 
 assign sleep_savestate = sleep_rewind | sleep_savestates;

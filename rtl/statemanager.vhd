@@ -23,7 +23,7 @@ entity statemanager is
       load                : in    std_logic;
       
       sleep_rewind        : out   std_logic := '0';
-      vsync               : in    std_logic;  
+      frame_top           : in    std_logic;
       vblank              : in    std_logic;
       corepaused          : in    std_logic;
       
@@ -33,9 +33,7 @@ entity statemanager is
       request_address     : out   integer;
       request_busy        : in    std_logic;
 
-      rewind_level        : out   std_logic_vector(7 downto 0) := (others => '0');
-      dbg_pos             : out   std_logic_vector(7 downto 0) := (others => '0');
-      dbg_timer_hi        : out   std_logic_vector(3 downto 0) := (others => '0')
+      rewind_level        : out   std_logic_vector(7 downto 0) := (others => '0')
    );
 end entity;
 
@@ -85,15 +83,12 @@ architecture arch of statemanager is
    signal savestatepos         : integer range 0 to MAX_REWIND_COUNT - 1 := 0;
    signal rewind_peak          : integer range 2 to MAX_REWIND_COUNT := 2;
    
-   signal vsync_1              : std_logic := '0';
    signal vblank_1             : std_logic := '0';
 
    signal max_slots            : integer range 128 to MAX_REWIND_COUNT;
    signal time_capture_val     : integer range CAPTURE_100MS to CAPTURE_500MS;
    signal hold_limit_val       : integer range HOLD_100MS to HOLD_500MS;
    signal rewind_slot_addr     : integer;
-   signal savestatepos_u       : unsigned(8 downto 0);
-   signal timer_rewind_u       : unsigned(23 downto 0);
 
    -- 8-cycle shift-subtract divider for exact 0..160 px bar scaling (0 DSP blocks)
    signal div_busy             : std_logic := '0';
@@ -107,13 +102,6 @@ architecture arch of statemanager is
 begin 
 
    max_slots <= 128 when rewind_large = '1' else 512;
-
-   savestatepos_u <= to_unsigned(savestatepos, 9);
-   timer_rewind_u <= to_unsigned(timer_rewind, 24);
-   dbg_pos        <= std_logic_vector(savestatepos_u(7 downto 0));
-   dbg_timer_hi   <= std_logic_vector(timer_rewind_u(20 downto 17)) when rewind_cadence = "01" else
-                     std_logic_vector(timer_rewind_u(23 downto 20)) when rewind_cadence = "10" else
-                     std_logic_vector(timer_rewind_u(22 downto 19));
 
    -- Constant power-of-2 stride multiplies synthesize to pure wire shifts (0 DSP blocks)
    rewind_slot_addr <= Softmap_Rewind_ADDR + (savestatepos * REWIND_SLOT_LARGE) when rewind_large = '1' else
@@ -187,7 +175,6 @@ begin
             req_wait_busy <= '0';
          end if;
  
-         vsync_1          <= vsync;
          vblank_1         <= vblank;
          rewind_active_1  <= rewind_active;
          rewind_large_1   <= rewind_large;
@@ -336,10 +323,11 @@ begin
                   if (rewind_active = '0' or rewind_on = '0') then
                      rew_state <= REW_IDLE;
                   else
-                     -- Wait until PPU renders 1 complete active frame (vblank=0 -> vblank rise at
-                     -- scanline 241) into the 256x240 frame-hold BRAM, then pause cleanly in VBlank.
-                     -- Because HDMI_FREEZE stays 0, ascal & CRT/VGA display every frame seamlessly.
-                     if (vblank = '0') then
+                     -- Wait until PPU passes scanline 0 (frame_top=1) and finishes rendering all
+                     -- 240 active scanlines into the frame-hold BRAM (vblank rise at scanline 241,
+                     -- cycle 269). Gating on frame_top prevents false-triggering when a snapshot
+                     -- was captured early in VBlank (scanline 241, cycle < 269 where vblank is still 0).
+                     if (frame_top = '1') then
                         seen_active <= '1';
                      end if;
                      if (seen_active = '1' and vblank = '1' and vblank_1 = '0') then
