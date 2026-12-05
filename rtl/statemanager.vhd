@@ -49,10 +49,22 @@ architecture arch of statemanager is
    constant CAPTURE_100MS      : integer :=  2147727;   -- 10 Hz (~51 s in 512 slots)
    constant CAPTURE_500MS      : integer := 10738636;   -- 2 Hz  (~256 s in 512 slots)
 
-   -- Post-frame visual pacing hold during rewind (frame-hold BRAM drives continuous 60 Hz HDMI)
-   constant HOLD_250MS         : integer :=  1073864;   -- ~50 ms -> ~10 FPS smooth scrub
-   constant HOLD_100MS         : integer :=   715909;   -- ~33 ms -> ~12-13 FPS smooth scrub
-   constant HOLD_500MS         : integer :=  1431818;   -- ~67 ms -> ~9 FPS smooth scrub
+   -- Post-frame visual pacing hold during rewind (Progressive Ease-In, 3 stages):
+   -- Each reverse step has ~26 ms fixed overhead (~9 ms load + ~17 ms 1-frame render).
+   -- Stage 1 (~first 2s held): ~1.0x-1.5x real-time for pinpoint timing
+   -- Stage 2 (~2-4s held):     medium cruise (~1.5x-2.5x)
+   -- Stage 3 (~4s+ held):      fast scrub (~2.2x-4.0x) for long rewinds
+   constant HOLD_250_S1        : integer :=  4832386;   -- ~225 ms -> ~4 FPS  (1.0x @ 250ms)
+   constant HOLD_250_S2        : integer :=  2469886;   -- ~115 ms -> ~7 FPS  (1.8x @ 250ms)
+   constant HOLD_250_S3        : integer :=  1589318;   --  ~74 ms -> ~10 FPS (2.5x @ 250ms)
+
+   constant HOLD_100_S1        : integer :=  1589318;   --  ~74 ms -> ~10 FPS (1.0x @ 100ms)
+   constant HOLD_100_S2        : integer :=   859091;   --  ~40 ms -> ~15 FPS (1.5x @ 100ms)
+   constant HOLD_100_S3        : integer :=   429545;   --  ~20 ms -> ~22 FPS (2.2x @ 100ms)
+
+   constant HOLD_500_S1        : integer :=  6550568;   -- ~305 ms -> ~3 FPS  (1.5x @ 500ms)
+   constant HOLD_500_S2        : integer :=  3758523;   -- ~175 ms -> ~5 FPS  (2.5x @ 500ms)
+   constant HOLD_500_S3        : integer :=  2147727;   -- ~100 ms -> ~8 FPS  (4.0x @ 500ms)
 
    type t_rew_state is
    (
@@ -78,26 +90,17 @@ architecture arch of statemanager is
    signal seen_active          : std_logic := '0';
    
    signal timer_rewind         : integer range 0 to CAPTURE_500MS := 0;
-   signal hold_timer           : integer range 0 to HOLD_500MS := 0;
+   signal hold_timer           : integer range 0 to HOLD_500_S1 := 0;
+   signal rew_steps            : integer range 0 to 63 := 0;
    signal savestatecount       : integer range 0 to MAX_REWIND_COUNT := 0;
    signal savestatepos         : integer range 0 to MAX_REWIND_COUNT - 1 := 0;
-   signal rewind_peak          : integer range 2 to MAX_REWIND_COUNT := 2;
    
    signal vblank_1             : std_logic := '0';
 
    signal max_slots            : integer range 128 to MAX_REWIND_COUNT;
    signal time_capture_val     : integer range CAPTURE_100MS to CAPTURE_500MS;
-   signal hold_limit_val       : integer range HOLD_100MS to HOLD_500MS;
+   signal hold_limit_val       : integer range HOLD_100_S3 to HOLD_500_S1;
    signal rewind_slot_addr     : integer;
-
-   -- 8-cycle shift-subtract divider for exact 0..160 px bar scaling (0 DSP blocks)
-   signal div_busy             : std_logic := '0';
-   signal div_bit              : integer range 0 to 7 := 0;
-   signal div_rem              : unsigned(16 downto 0) := (others => '0');
-   signal div_sden             : unsigned(16 downto 0) := (others => '0');
-   signal div_q                : unsigned(7 downto 0) := (others => '0');
-   signal div_last_cnt         : integer range 0 to MAX_REWIND_COUNT := 0;
-   signal div_last_peak        : integer range 2 to MAX_REWIND_COUNT := 2;
 
 begin 
 
@@ -111,52 +114,64 @@ begin
                        CAPTURE_500MS when rewind_cadence = "10" else
                        CAPTURE_250MS;
 
-   hold_limit_val   <= HOLD_100MS    when rewind_cadence = "01" else
-                       HOLD_500MS    when rewind_cadence = "10" else
-                       HOLD_250MS;
+   -- Progressive ease-in hold time based on consecutive rewind steps taken while holding R
+   process (rewind_cadence, rew_steps)
+   begin
+      if (rewind_cadence = "01") then       -- 100 ms cadence
+         if (rew_steps < 16) then
+            hold_limit_val <= HOLD_100_S1;
+         elsif (rew_steps < 32) then
+            hold_limit_val <= HOLD_100_S2;
+         else
+            hold_limit_val <= HOLD_100_S3;
+         end if;
+      elsif (rewind_cadence = "10") then    -- 500 ms cadence
+         if (rew_steps < 6) then
+            hold_limit_val <= HOLD_500_S1;
+         elsif (rew_steps < 12) then
+            hold_limit_val <= HOLD_500_S2;
+         else
+            hold_limit_val <= HOLD_500_S3;
+         end if;
+      else                                  -- 250 ms cadence (default)
+         if (rew_steps < 8) then
+            hold_limit_val <= HOLD_250_S1;
+         elsif (rew_steps < 16) then
+            hold_limit_val <= HOLD_250_S2;
+         else
+            hold_limit_val <= HOLD_250_S3;
+         end if;
+      end if;
+   end process;
 
-   -- Bar level computation: scales (savestatecount - 1) / (rewind_peak - 1) to 0..160 pixels
+   -- True ring-buffer fill bar: scales savestatecount / max_slots directly to 0..160 px
+   -- Uses pure wire shifts + 1 adder (0 DSP blocks):
+   --   512 slots: (c * 160) / 512 = (c * 5) >> 4
+   --   128 slots: (c * 160) / 128 = (c * 5) >> 2
    process (clk)
-      variable c1_u    : unsigned(9 downto 0);
-      variable p1_u    : unsigned(9 downto 0);
-      variable next_q  : unsigned(7 downto 0);
+      variable c_u   : unsigned(9 downto 0);
+      variable c5_u  : unsigned(11 downto 0);
+      variable px_u  : unsigned(7 downto 0);
    begin
       if rising_edge(clk) then
-         if (reset = '1' or rewind_on = '0') then
-            div_busy      <= '0';
-            rewind_level  <= (others => '0');
-            div_last_cnt  <= 0;
-            div_last_peak <= 2;
-         elsif (div_busy = '1') then
-            next_q := div_q;
-            if (div_rem >= div_sden) then
-               div_rem <= div_rem - div_sden;
-               next_q(div_bit) := '1';
-            end if;
-            div_q    <= next_q;
-            div_sden <= '0' & div_sden(16 downto 1);
-            if (div_bit = 0) then
-               div_busy     <= '0';
-               rewind_level <= std_logic_vector(next_q);
+         if (reset = '1' or rewind_on = '0' or savestatecount <= 1) then
+            rewind_level <= x"00";
+         elsif (savestatecount >= max_slots) then
+            rewind_level <= x"A0"; -- 160 px (100% full ring buffer)
+         else
+            c_u  := to_unsigned(savestatecount - 1, 10);
+            c5_u := (c_u & "00") + ("00" & c_u);
+            if (rewind_large = '1') then
+               px_u := c5_u(9 downto 2);
             else
-               div_bit <= div_bit - 1;
+               px_u := c5_u(11 downto 4);
             end if;
-         elsif (savestatecount /= div_last_cnt or rewind_peak /= div_last_peak) then
-            div_last_cnt  <= savestatecount;
-            div_last_peak <= rewind_peak;
-            if (savestatecount <= 1) then
-               rewind_level <= x"00";
-            elsif (savestatecount >= rewind_peak) then
-               rewind_level <= x"A0"; -- 160 px (100%)
+            if (px_u = to_unsigned(0, 8)) then
+               rewind_level <= x"01"; -- Show 1-px sliver whenever >=1 step is buffered
+            elsif (px_u > to_unsigned(160, 8)) then
+               rewind_level <= x"A0";
             else
-               c1_u     := to_unsigned(savestatecount - 1, 10);
-               p1_u     := to_unsigned(rewind_peak - 1, 10);
-               -- num = (savestatecount - 1) * 160 = (c1 << 7) + (c1 << 5)
-               div_rem  <= (c1_u & "0000000") + ("00" & c1_u & "00000");
-               div_sden <= p1_u & "0000000";
-               div_q    <= (others => '0');
-               div_bit  <= 7;
-               div_busy <= '1';
+               rewind_level <= std_logic_vector(px_u);
             end if;
          end if;
       end if;
@@ -194,7 +209,7 @@ begin
             rewind_enabled <= '0';
             savestatecount <= 0;
             savestatepos   <= 0;
-            rewind_peak    <= 2;
+            rew_steps      <= 0;
             rew_state      <= REW_IDLE;
             sleep_rewind   <= '0';
             timer_rewind   <= 0;
@@ -204,7 +219,7 @@ begin
                rewind_enabled <= '0';
                savestatecount <= 0;
                savestatepos   <= 0;
-               rewind_peak    <= 2;
+               rew_steps      <= 0;
                rew_state      <= REW_IDLE;
                sleep_rewind   <= '0';
                timer_rewind   <= 0;
@@ -239,7 +254,7 @@ begin
                         rewind_enabled    <= '0';
                         savestatecount    <= 0;
                         savestatepos      <= 0;
-                        rewind_peak       <= 2;
+                        rew_steps         <= 0;
                      elsif (rewind_on = '1' and rewind_enabled = '0') then
                         request_address   <= Softmap_Rewind_ADDR;
                         request_is_rewind <= '1';
@@ -249,14 +264,9 @@ begin
                         timer_rewind      <= 0;
                         savestatecount    <= 1;
                         savestatepos      <= 1;
-                        rewind_peak       <= 2;
+                        rew_steps         <= 0;
                      elsif (rewind_on = '1' and rewind_enabled = '1' and rewind_active = '1') then
-                        -- Latch current history depth as 100% bar reference whenever entering rewind from play
-                        if (savestatecount > 2) then
-                           rewind_peak <= savestatecount;
-                        else
-                           rewind_peak <= 2;
-                        end if;
+                        rew_steps <= 0; -- Start every rewind hold in Stage 1 (precise 1.0x)
                         if (savestatecount > 1) then
                            savestatecount <= savestatecount - 1;
                            if (savestatepos > 0) then
@@ -344,6 +354,9 @@ begin
                      rew_state    <= REW_IDLE;
                   elsif (savestatecount > 1) then
                      if (hold_timer >= hold_limit_val) then
+                        if (rew_steps < 63) then
+                           rew_steps <= rew_steps + 1;
+                        end if;
                         savestatecount <= savestatecount - 1;
                         if (savestatepos > 0) then
                            savestatepos <= savestatepos - 1;

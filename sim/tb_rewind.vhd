@@ -388,7 +388,7 @@ begin
          while savestate_busy = '0' loop
             tick(1);
             guard := guard + 1;
-            assert guard < 2500000 report "Timeout waiting for savestate_busy=1" severity failure;
+            assert guard < 3000000 report "Timeout waiting for savestate_busy=1" severity failure;
          end loop;
          guard := 0;
          while savestate_busy = '1' loop
@@ -465,6 +465,9 @@ begin
       wait_busy_cycle;
       assert map_ram_accessed = '0'
          report "TEST 2 FAIL: MAPPER BRAM accessed during compact rewind!" severity failure;
+      -- True ring-buffer fill bar: 3 of 512 slots should show 1-px sliver (0x01), NOT 100% (0xA0)
+      assert rewind_level = x"01"
+         report "TEST 2 FAIL: True buffer bar should show 0x01 for 3/512 slots!" severity failure;
       report "[TEST 2] PASS";
 
       --------------------------------------------------------------------------
