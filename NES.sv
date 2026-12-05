@@ -668,7 +668,7 @@ wire       paddle_atr = paddle_en & status[32];
 wire       paddle_btn = paddle_atr ? (joyA[4] | joyB[4] | joyC[4] | joyD[4]) : (joyA[10] | joyB[10] | joyC[10] | joyD[10]);
 
 always @(posedge clk) begin
-	if (reset_nes) begin
+	if (reset_nes || savestate_load) begin
 		joypad_bits <= 0;
 		joypad_bits2 <= 0;
 		joypad_d3 <= 0;

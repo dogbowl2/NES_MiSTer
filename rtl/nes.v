@@ -964,7 +964,7 @@ wire  [7:0] ss_ddram_be;
 assign shadow_snap_can_enter = (div_cpu == 5'd1) && (div_ppu == 3'd1) && (div_sys == 2'd0) &&
                                (cpu_tick_count == 3'd0) && ~freeze_clocks && ~corepause_active &&
                                ~pausecore && ~pause_cpu && cpu_Instrnew &&
-                               (scanline_ppu >= 9'd250) && (scanline_ppu <= 9'd258) &&
+                               ((scanline_ppu == 9'd240) || ((scanline_ppu >= 9'd258) && (scanline_ppu <= 9'd260))) &&
                                (ppu_cycle < 9'd250);
 
 wire use_shadow_save = savestate_is_rewind && ~rewind_full_cram;
