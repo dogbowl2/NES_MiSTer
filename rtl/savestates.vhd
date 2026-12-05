@@ -50,7 +50,12 @@ entity savestates is
       bus_out_rnw             : out    std_logic := '0';
       bus_out_ena             : out    std_logic := '0';
       bus_out_be              : out    std_logic_vector(7 downto 0) := (others => '0');
-      bus_out_done            : in     std_logic
+      bus_out_done            : in     std_logic;
+
+      dbg_op_slot             : out    std_logic_vector(7 downto 0) := (others => '0');
+      dbg_hdr_ok              : out    std_logic := '0';
+      dbg_load_cnt            : out    std_logic_vector(3 downto 0) := (others => '0');
+      dbg_time_bcd            : out    std_logic_vector(7 downto 0) := (others => '0')
    );
 end entity;
 
@@ -124,10 +129,15 @@ architecture arch of savestates is
    signal mem_is_bram         : std_logic;
    signal mem_limit           : unsigned(2 downto 0);
    signal mem_en_off          : unsigned(2 downto 0);
+   signal dbg_load_cnt_r      : unsigned(3 downto 0) := (others => '0');
+   signal op_addr_u           : unsigned(25 downto 0);
 
 begin 
 
    savestate_busy <= '0' when state = IDLE else '1';
+   op_addr_u      <= to_unsigned(op_addr, 26);
+   dbg_op_slot    <= std_logic_vector(op_addr_u(22 downto 15));
+   dbg_load_cnt   <= std_logic_vector(dbg_load_cnt_r);
 
    -- Manual savestates keep exact original STATESIZE (331776); compact rewind snapshots
    -- tag their header with "REW" + cart mutable-RAM profile bits so mismatched loads never occur.
@@ -275,7 +285,7 @@ begin
                   bus_out_Adr    <= std_logic_vector(to_unsigned(op_addr, 26));
                   bus_out_Din    <= active_header_magic & std_logic_vector(header_amount);
                   bus_out_ena    <= '1';
-                  if (increaseSSHeaderCount = '0' or op_rewind = '1') then
+                  if (increaseSSHeaderCount = '0' and op_rewind = '0') then
                      bus_out_be  <= x"F0";
                   end if;
                end if;
@@ -337,6 +347,7 @@ begin
             when LOAD_HEADERAMOUNTCHECK =>
                if (bus_out_done = '1') then
                   if (bus_out_Dout(63 downto 32) = active_header_magic) then
+                     dbg_hdr_ok           <= '1';
                      if (op_rewind = '0') then
                         header_amount     <= unsigned(bus_out_Dout(31 downto 0));
                      end if;
@@ -347,6 +358,7 @@ begin
                      count                <= 1;
                      loading_savestate    <= '1';
                   else
+                     dbg_hdr_ok           <= '0';
                      state                <= IDLE;
                      sleep_savestate      <= '0';
                   end if;
@@ -395,6 +407,7 @@ begin
                      loading_savestate <= '0';
                      sleep_savestate   <= '0';
                      load_done         <= '1';
+                     dbg_load_cnt_r    <= dbg_load_cnt_r + 1;
                   end if;
                end if;
             
@@ -409,6 +422,13 @@ begin
                   Save_RAMAddr                   <= RAMAddrNext;
                   Save_RAMWrEn                   <= '1';
                   Save_RAMWriteData              <= bus_out_Dout(bytecounter * 8 + 7 downto bytecounter * 8);
+                  if (savetype_counter = 4) then
+                     if (RAMAddrNext(10 downto 0) = "11111111001") then
+                        dbg_time_bcd(7 downto 4) <= bus_out_Dout(bytecounter * 8 + 3 downto bytecounter * 8);
+                     elsif (RAMAddrNext(10 downto 0) = "11111111010") then
+                        dbg_time_bcd(3 downto 0) <= bus_out_Dout(bytecounter * 8 + 3 downto bytecounter * 8);
+                     end if;
+                  end if;
                   mem_step                       <= (others => '0');
                   if (bytecounter < 7) then
                      bytecounter       <= bytecounter + 1;

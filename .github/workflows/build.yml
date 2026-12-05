@@ -58,6 +58,12 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f output_files/NES.map.rpt ]; then
+            echo "::warning::MAP_WARNS=$(grep -iE 'statemanager|savestates|savestate_address|op_addr|fb_mem|rewind' output_files/NES.map.rpt | grep -iE 'warning|stuck|trunc|inferred|ram|block' | head -n 25 | tr '\n' '|')"
+          fi
+          if [ -f output_files/NES.fit.summary ]; then
+            echo "::warning::FIT_SUMMARY=$(cat output_files/NES.fit.summary | tr '\n' '|')"
+          fi
 
       - name: Upload NES.rbf & Reports
         uses: actions/upload-artifact@v4
