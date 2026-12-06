@@ -5,6 +5,7 @@ This is an FPGA implementation of the NES/Famicom based on [FPGANES](https://git
 ## Features
  * Supports saves for most games
  * Savestates
+ * Automatic zero-hitch continuous Rewind (NSO-style) with on-screen progress bar
  * Supports NTSC, PAL, and Dendy system types
  * FDS Support with expansion audio
  * Multiple Palette options
@@ -53,6 +54,29 @@ Gamepad:
 - <kbd>SAVESTATEBUTTON</kbd>+<kbd>LEFT</kbd>/<kbd>RIGHT</kbd> prev/next savestate slot
 - <kbd>SAVESTATEBUTTON</kbd>+<kbd>START</kbd>+<kbd>DOWN</kbd> saves to the selected slot
 - <kbd>SAVESTATEBUTTON</kbd>+<kbd>START</kbd>+<kbd>UP</kbd> loads from the selected slot
+
+## Rewind
+This fork adds automatic, continuous Nintendo Switch Online (NSO)-style rewind backed by a dedicated 64 MB DDR3 ring buffer (`0x3800_0000–0x3BFF_FFFF`), while preserving 100% `.ss` file compatibility with manual Savestate Slots 1–4 (`0x3E00_0000`).
+
+### Enabling & Controls
+1. Open the OSD and enable **Miscellaneous → Rewind Capture: On**.
+2. Hold the **Rewind** button during gameplay to scrub backward, and release at any moment to resume playing:
+   - **Gamepad (default):** <kbd>L</kbd> bumper = **Rewind** (<kbd>L2</kbd> = FDS Disk Swap / Vs. Coin).  
+     *Note: If you previously saved a custom controller map for the NES core, reset or delete `/media/fat/config/inputs/NES_input_*.map` so the default <kbd>L</kbd> mapping takes effect.*
+   - **Keyboard / Custom:** Hold <kbd>R</kbd> (or assign any button to **Rewind** in *Define NES buttons*).
+
+### Behavior & Smart Cadence
+- **Progressive Ease-In Playback:** Rewinding starts slow and deliberate (~1.0× real-time for the first ~2 seconds) so you can release on an exact jump, then smoothly ramps up if you keep holding Rewind to travel further back.
+- **Buffer Progress Bar:** A bottom-center cyan bar appears only while Rewind is held, displaying the actual filled portion of the 64 MB rewind buffer.
+- **Automatic Smart Cadence:**
+  - **Standard mappers** (NROM, UNROM, CNROM, MMC1–4, VRC1–4/6/7, Sunsoft, etc.): captures every **100 ms** (~51 seconds across 512 slots) using a **zero-hitch shadow-BRAM + LIFO undo engine** with zero dropped frames during forward gameplay.
+  - **Extended-RAM mappers** (MMC5, FDS, Namco 163, Mapper 31, VRC5, 4-Screen, TQROM / MMC3 CHR-RAM variants, Vs. System, NES 2.0 >32 KiB PRG-RAM): automatically switches to **500 ms** (~64 seconds across 128 slots) to preserve full MAPPER BRAM and 256 KiB CARTRAM.
+- **Zero-Hitch Video & Clickless Audio:** An on-chip 256×240 frame-hold BRAM keeps 60 Hz video active during rewind stepping (`HDMI_FREEZE = 0`), paired with a ~1.5 ms linear audio fade to mute while rewinding.
+
+### Architecture & Verification
+- **Key HDL modules:** `rtl/rewind_shadow.sv` (SDRAM write snooper, 4 shadow M10K BRAMs, atomic 264-clock pre-NMI micro-freeze, 4,096-entry LIFO undo stack), `rtl/statemanager.vhd` (ring-buffer & progressive rewind FSM), `rtl/savestates.vhd` (compact snapshot loader), and `NES.sv` (frame-hold BRAM, cyan progress bar, clickless audio fade).
+- **Cyclone V (`5CSEBA6U23I7`) fit:** ~77% ALMs, 48% M10K RAM blocks (`268 / 553`), 0 added DSP blocks.
+- **Automated CI:** `.github/workflows/build.yml` runs self-checking GHDL (`sim/tb_rewind.vhd`) and Icarus Verilog (`sim/tb_rewind_shadow.sv`) simulation testbenches before compiling `NES.rbf` with Quartus Prime Lite 17.0.2.
 
 ## Zapper Support
 The "Zapper" (aka Light Gun) can be used via two methods. You can select Peripheral: Zapper(Mouse) to use your mouse to aim and shoot with the left button. This mode uses relative mouse motion, so devices that rely on absolute coordinates will not work via this method. Alternatively, you can choose Zapper(Joy) to use the Analog stick to aim, and the defined Trigger button to fire. Guns such as Aimtrak have joystick modes which may be compatible with this method.
