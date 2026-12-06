@@ -32,7 +32,8 @@ entity statemanager is
       request_address     : out   integer;
       request_busy        : in    std_logic;
 
-      rewind_level        : out   std_logic_vector(7 downto 0) := (others => '0')
+      rewind_level        : out   std_logic_vector(7 downto 0) := (others => '0');
+      rewind_secs         : out   std_logic_vector(6 downto 0) := (others => '0')
    );
 end entity;
 
@@ -130,32 +131,41 @@ begin
       end if;
    end process;
 
-   -- True ring-buffer fill bar: scales savestatecount / max_slots directly to 0..160 px
-   -- Uses pure wire shifts + 1 adder (0 DSP blocks):
-   --   512 slots: (c * 160) / 512 = (c * 5) >> 4
-   --   128 slots: (c * 160) / 128 = (c * 5) >> 2
+   -- True ring-buffer fill (0..128 px) + live buffered seconds (0..64 s) — 0 DSP blocks!
+   --   512 slots @ 100ms: px = (cnt-1) >> 2, secs = ((cnt-1) * 205) >> 11  (exact floor((cnt-1)/10))
+   --   128 slots @ 500ms: px = (cnt-1),      secs = cnt >> 1               (0..64 s)
    process (clk)
-      variable c_u   : unsigned(9 downto 0);
-      variable c5_u  : unsigned(11 downto 0);
-      variable px_u  : unsigned(7 downto 0);
+      variable c_u    : unsigned(9 downto 0);
+      variable c_ext  : unsigned(17 downto 0);
+      variable c3     : unsigned(17 downto 0);
+      variable c205   : unsigned(17 downto 0);
+      variable px_u   : unsigned(7 downto 0);
    begin
       if rising_edge(clk) then
          if (reset = '1' or rewind_on = '0' or savestatecount <= 1) then
             rewind_level <= x"00";
+            rewind_secs  <= (others => '0');
          elsif (savestatecount >= max_slots) then
-            rewind_level <= x"A0"; -- 160 px (100% full ring buffer)
-         else
-            c_u  := to_unsigned(savestatecount - 1, 10);
-            c5_u := (c_u & "00") + ("00" & c_u);
+            rewind_level <= x"80"; -- 128 px (100% full ring buffer)
             if (rewind_large = '1') then
-               px_u := c5_u(9 downto 2);
+               rewind_secs <= std_logic_vector(to_unsigned(64, 7)); -- 1:04
             else
-               px_u := c5_u(11 downto 4);
+               rewind_secs <= std_logic_vector(to_unsigned(51, 7)); -- 0:51
+            end if;
+         else
+            c_u := to_unsigned(savestatecount - 1, 10);
+            if (rewind_large = '1') then
+               px_u        := c_u(7 downto 0);
+               rewind_secs <= std_logic_vector(to_unsigned(savestatecount / 2, 7));
+            else
+               px_u  := '0' & c_u(8 downto 2);
+               c_ext := resize(c_u, 18);
+               c3    := shift_left(c_ext, 1) + c_ext; -- 3*c
+               c205  := shift_left(c3, 6) + shift_left(c3, 2) + c_ext; -- (192+12+1)*c = 205*c
+               rewind_secs <= std_logic_vector(c205(17 downto 11));
             end if;
             if (px_u = to_unsigned(0, 8)) then
                rewind_level <= x"01"; -- Show 1-px sliver whenever >=1 step is buffered
-            elsif (px_u > to_unsigned(160, 8)) then
-               rewind_level <= x"A0";
             else
                rewind_level <= std_logic_vector(px_u);
             end if;

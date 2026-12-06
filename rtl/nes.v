@@ -148,6 +148,7 @@ module NES(
 	input         rewind_on,
 	input         rewind_active,
 	output [7:0]  rewind_level,
+	output [6:0]  rewind_secs,
 
 	output        hsync,
 	output        hblank,
@@ -1131,7 +1132,8 @@ statemanager #(58720256, 33554432) statemanager (
 	.request_address     (savestate_address),
 	.request_busy        (savestate_busy | shadow_busy),
 
-	.rewind_level        (rewind_level)
+	.rewind_level        (rewind_level),
+	.rewind_secs         (rewind_secs)
 );
 
 assign sleep_savestate = sleep_rewind | sleep_savestates;

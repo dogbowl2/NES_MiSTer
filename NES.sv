@@ -361,6 +361,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 wire       rewind_on     = status[88] && rom_loaded && mapper_has_savestate && !type_nsf && !ioctl_download;
 wire       rewind_active = rewind_on && joyA_unmod[24] && !OSD_STATUS;
 wire [7:0] rewind_level;
+wire [6:0] rewind_secs;
 
 // Clickless ~1.5 ms linear audio fade to/from mute during rewind playback
 reg  [5:0] audio_gain = 6'd63;
@@ -892,6 +893,7 @@ NES nes (
 	.rewind_on               (rewind_on),
 	.rewind_active           (rewind_active),
 	.rewind_level            (rewind_level),
+	.rewind_secs             (rewind_secs),
 
 	.Savestate_SDRAMAddr     (Savestate_SDRAMAddr     ),
 	.Savestate_SDRAMRdEn     (Savestate_SDRAMRdEn     ),
@@ -1256,25 +1258,25 @@ composite_crop composite_crop
 	.vb_out(comp_vb_c)
 );
 
-// Bottom-center NSO-style rewind progress bar (visible only while Rewind is held)
-// Active NES frame: cycle 1..256, scanline 8..230 (216p safe: 12..226).
-// Bar occupies scanlines 214..221 (8 px tall), cycles 46..207 (162 px wide -> 160 px inner fill).
-wire       bar_box    = rewind_active && (scanline >= 9'd214) && (scanline <= 9'd221) &&
-                        (cycle >= 9'd46) && (cycle <= 9'd207);
-wire       bar_border = bar_box && ((scanline == 9'd214) || (scanline == 9'd221) ||
-                        (cycle == 9'd46) || (cycle == 9'd207));
-wire [8:0] bar_x      = cycle - 9'd47;
-wire       bar_filled = bar_box && !bar_border && (bar_x < {1'b0, rewind_level});
-wire       bar_head   = bar_box && !bar_border && (rewind_level > 8'd0) &&
-                        (bar_x + 9'd2 >= {1'b0, rewind_level}) && (bar_x <= {1'b0, rewind_level});
-
 wire [7:0] vid_r = use_composite ? comp_r : R;
 wire [7:0] vid_g = use_composite ? comp_g : G;
 wire [7:0] vid_b = use_composite ? comp_b : B;
 
-wire [7:0] out_r = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'h28 : bar_box ? {2'b00, vid_r[7:2]} : vid_r;
-wire [7:0] out_g = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hD8 : bar_box ? {2'b00, vid_g[7:2]} : vid_g;
-wire [7:0] out_b = bar_border ? 8'hE8 : bar_head ? 8'hFF : bar_filled ? 8'hFF : bar_box ? {2'b00, vid_b[7:2]} : vid_b;
+wire [7:0] out_r, out_g, out_b;
+rewind_hud rewind_hud
+(
+	.rewind_active (rewind_active),
+	.scanline      (scanline),
+	.cycle         (cycle),
+	.rewind_level  (rewind_level),
+	.rewind_secs   (rewind_secs),
+	.vid_r         (vid_r),
+	.vid_g         (vid_g),
+	.vid_b         (vid_b),
+	.out_r         (out_r),
+	.out_g         (out_g),
+	.out_b         (out_b)
+);
 
 video_mixer #(.LINE_LENGTH(260), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (

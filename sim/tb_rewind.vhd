@@ -65,6 +65,7 @@ architecture sim of tb_rewind is
    signal req_address           : integer;
    signal savestate_busy        : std_logic;
    signal rewind_level          : std_logic_vector(7 downto 0);
+   signal rewind_secs           : std_logic_vector(6 downto 0);
 
    signal BUS_Din               : std_logic_vector(63 downto 0);
    signal BUS_Adr               : std_logic_vector(9 downto 0);
@@ -180,7 +181,8 @@ begin
          request_address   => req_address,
          request_busy      => savestate_busy,
 
-         rewind_level      => rewind_level
+         rewind_level      => rewind_level,
+         rewind_secs       => rewind_secs
       );
 
    -- DUT: savestates

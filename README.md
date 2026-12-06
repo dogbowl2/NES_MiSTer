@@ -67,14 +67,14 @@ This fork adds automatic, continuous Nintendo Switch Online (NSO)-style rewind b
 
 ### Behavior & Smart Cadence
 - **Progressive Ease-In Playback:** Rewinding starts slow and deliberate (~1.0× real-time for the first ~2 seconds) so you can release on an exact jump, then smoothly ramps up if you keep holding Rewind to travel further back.
-- **Buffer Progress Bar:** A bottom-center cyan bar appears only while Rewind is held, displaying the actual filled portion of the 64 MB rewind buffer.
+- **Rewind HUD Overlay:** A translucent bottom-center pill appears only while Rewind is held, featuring a `<<` rewind icon, a 128-px cyan buffer fill bar with 25/50/75% tick marks, and a live `M:SS` remaining-time readout (`0:51` on standard mappers, `1:04` on extended-RAM mappers).
 - **Automatic Smart Cadence:**
   - **Standard mappers** (NROM, UNROM, CNROM, MMC1–4, VRC1–4/6/7, Sunsoft, etc.): captures every **100 ms** (~51 seconds across 512 slots) using a **zero-hitch shadow-BRAM + LIFO undo engine** with zero dropped frames during forward gameplay.
   - **Extended-RAM mappers** (MMC5, FDS, Namco 163, Mapper 31, VRC5, 4-Screen, TQROM / MMC3 CHR-RAM variants, Vs. System, NES 2.0 >32 KiB PRG-RAM): automatically switches to **500 ms** (~64 seconds across 128 slots) to preserve full MAPPER BRAM and 256 KiB CARTRAM.
 - **Zero-Hitch Video & Clickless Audio:** An on-chip 256×240 frame-hold BRAM keeps 60 Hz video active during rewind stepping (`HDMI_FREEZE = 0`), paired with a ~1.5 ms linear audio fade to mute while rewinding.
 
 ### Architecture & Verification
-- **Key HDL modules:** `rtl/rewind_shadow.sv` (SDRAM write snooper, 4 shadow M10K BRAMs, atomic 264-clock pre-NMI micro-freeze, 4,096-entry LIFO undo stack), `rtl/statemanager.vhd` (ring-buffer & progressive rewind FSM), `rtl/savestates.vhd` (compact snapshot loader), and `NES.sv` (frame-hold BRAM, cyan progress bar, clickless audio fade).
+- **Key HDL modules:** `rtl/rewind_shadow.sv` (SDRAM write snooper, 4 shadow M10K BRAMs, atomic 264-clock pre-NMI micro-freeze, 4,096-entry LIFO undo stack), `rtl/rewind_hud.sv` (translucent pill overlay with `<<` glyph, 128-px cyan bar, and 4×5 pixel `M:SS` timer), `rtl/statemanager.vhd` (ring-buffer & progressive rewind FSM), `rtl/savestates.vhd` (compact snapshot loader), and `NES.sv` (frame-hold BRAM, clickless audio fade).
 - **Cyclone V (`5CSEBA6U23I7`) fit:** ~77% ALMs, 48% M10K RAM blocks (`268 / 553`), 0 added DSP blocks.
 - **Automated CI:** `.github/workflows/build.yml` runs self-checking GHDL (`sim/tb_rewind.vhd`) and Icarus Verilog (`sim/tb_rewind_shadow.sv`) simulation testbenches before compiling `NES.rbf` with Quartus Prime Lite 17.0.2.
 
