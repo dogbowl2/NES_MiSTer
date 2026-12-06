@@ -59,7 +59,7 @@ Gamepad:
 This fork adds automatic, continuous Nintendo Switch Online (NSO)-style rewind backed by a dedicated 64 MB DDR3 ring buffer (`0x3800_0000–0x3BFF_FFFF`), while preserving 100% `.ss` file compatibility with manual Savestate Slots 1–4 (`0x3E00_0000`).
 
 ### Enabling & Controls
-1. Open the OSD and enable **Miscellaneous → Rewind Capture: On**.
+1. Open the OSD and enable **Rewind: On** (located right above *Miscellaneous*).
 2. Hold the **Rewind** button during gameplay to scrub backward, and release at any moment to resume playing:
    - **Gamepad (default):** <kbd>L</kbd> bumper = **Rewind** (<kbd>L2</kbd> = FDS Disk Swap / Vs. Coin).  
      *Note: If you previously saved a custom controller map for the NES core, reset or delete `/media/fat/config/inputs/NES_input_*.map` so the default <kbd>L</kbd> mapping takes effect.*
