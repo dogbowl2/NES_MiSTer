@@ -15,8 +15,7 @@ entity statemanager is
 
       rewind_on           : in    std_logic;
       rewind_active       : in    std_logic;
-      rewind_cadence      : in    std_logic_vector(1 downto 0); -- 00:250ms, 01:100ms, 10:500ms
-      rewind_large        : in    std_logic;                    -- 0:512x128K, 1:128x512K
+      rewind_large        : in    std_logic;                    -- 0:512x128K @100ms, 1:128x512K @500ms
       
       savestate_number    : in    integer;
       save                : in    std_logic;  
@@ -44,20 +43,17 @@ architecture arch of statemanager is
    constant REWIND_SLOT_LARGE  : integer := 16#20000#;  -- 131072 Dwords = 512 Kbyte (x128 = 64 MB)
    constant MAX_REWIND_COUNT   : integer := 512;
 
-   -- Capture timers @ 21.477272 MHz master clock
-   constant CAPTURE_250MS      : integer :=  5369318;   -- 4 Hz  (~128 s in 512 slots)
+   -- Automatic Smart Cadence @ 21.477272 MHz master clock:
+   --   Standard zero-hitch mappers (rewind_large=0): 100 ms (512 slots = ~51 s)
+   --   Full-CARTRAM fallback mappers (rewind_large=1): 500 ms (128 slots = ~64 s)
    constant CAPTURE_100MS      : integer :=  2147727;   -- 10 Hz (~51 s in 512 slots)
-   constant CAPTURE_500MS      : integer := 10738636;   -- 2 Hz  (~256 s in 512 slots)
+   constant CAPTURE_500MS      : integer := 10738636;   --  2 Hz (~64 s in 128 slots)
 
    -- Post-frame visual pacing hold during rewind (Progressive Ease-In, 3 stages):
    -- Each reverse step has ~26 ms fixed overhead (~9 ms load + ~17 ms 1-frame render).
-   -- Stage 1 (~first 2s held): ~1.0x-1.5x real-time for pinpoint timing
-   -- Stage 2 (~2-4s held):     medium cruise (~1.5x-2.5x)
-   -- Stage 3 (~4s+ held):      fast scrub (~2.2x-4.0x) for long rewinds
-   constant HOLD_250_S1        : integer :=  4832386;   -- ~225 ms -> ~4 FPS  (1.0x @ 250ms)
-   constant HOLD_250_S2        : integer :=  2469886;   -- ~115 ms -> ~7 FPS  (1.8x @ 250ms)
-   constant HOLD_250_S3        : integer :=  1589318;   --  ~74 ms -> ~10 FPS (2.5x @ 250ms)
-
+   -- Stage 1 (~first 1.6-2s held): ~1.0x-1.5x real-time for pinpoint timing
+   -- Stage 2 (~2-4s held):         medium cruise (~1.5x-2.5x)
+   -- Stage 3 (~4s+ held):          fast scrub (~2.2x-4.0x) for long rewinds
    constant HOLD_100_S1        : integer :=  1589318;   --  ~74 ms -> ~10 FPS (1.0x @ 100ms)
    constant HOLD_100_S2        : integer :=   859091;   --  ~40 ms -> ~15 FPS (1.5x @ 100ms)
    constant HOLD_100_S3        : integer :=   429545;   --  ~20 ms -> ~22 FPS (2.2x @ 100ms)
@@ -86,7 +82,6 @@ architecture arch of statemanager is
    signal rewind_enabled       : std_logic := '0';
    signal rewind_active_1      : std_logic := '0';
    signal rewind_large_1       : std_logic := '0';
-   signal rewind_cadence_1     : std_logic_vector(1 downto 0) := "00";
    signal seen_active          : std_logic := '0';
    
    signal timer_rewind         : integer range 0 to CAPTURE_500MS := 0;
@@ -110,22 +105,13 @@ begin
    rewind_slot_addr <= Softmap_Rewind_ADDR + (savestatepos * REWIND_SLOT_LARGE) when rewind_large = '1' else
                        Softmap_Rewind_ADDR + (savestatepos * REWIND_SLOT_SMALL);
 
-   time_capture_val <= CAPTURE_100MS when rewind_cadence = "01" else
-                       CAPTURE_500MS when rewind_cadence = "10" else
-                       CAPTURE_250MS;
+   time_capture_val <= CAPTURE_500MS when rewind_large = '1' else
+                       CAPTURE_100MS;
 
-   -- Progressive ease-in hold time based on consecutive rewind steps taken while holding R
-   process (rewind_cadence, rew_steps)
+   -- Progressive ease-in hold time based on consecutive rewind steps taken while holding R/L
+   process (rewind_large, rew_steps)
    begin
-      if (rewind_cadence = "01") then       -- 100 ms cadence
-         if (rew_steps < 16) then
-            hold_limit_val <= HOLD_100_S1;
-         elsif (rew_steps < 32) then
-            hold_limit_val <= HOLD_100_S2;
-         else
-            hold_limit_val <= HOLD_100_S3;
-         end if;
-      elsif (rewind_cadence = "10") then    -- 500 ms cadence
+      if (rewind_large = '1') then          -- Full-CARTRAM fallback (500 ms cadence)
          if (rew_steps < 6) then
             hold_limit_val <= HOLD_500_S1;
          elsif (rew_steps < 12) then
@@ -133,13 +119,13 @@ begin
          else
             hold_limit_val <= HOLD_500_S3;
          end if;
-      else                                  -- 250 ms cadence (default)
-         if (rew_steps < 8) then
-            hold_limit_val <= HOLD_250_S1;
-         elsif (rew_steps < 16) then
-            hold_limit_val <= HOLD_250_S2;
+      else                                  -- Zero-hitch standard mappers (100 ms cadence)
+         if (rew_steps < 16) then
+            hold_limit_val <= HOLD_100_S1;
+         elsif (rew_steps < 32) then
+            hold_limit_val <= HOLD_100_S2;
          else
-            hold_limit_val <= HOLD_250_S3;
+            hold_limit_val <= HOLD_100_S3;
          end if;
       end if;
    end process;
@@ -193,7 +179,6 @@ begin
          vblank_1         <= vblank;
          rewind_active_1  <= rewind_active;
          rewind_large_1   <= rewind_large;
-         rewind_cadence_1 <= rewind_cadence;
       
          save_1 <= save; 
          if (save = '1' and save_1 = '0') then
@@ -215,7 +200,7 @@ begin
             timer_rewind   <= 0;
             req_wait_busy  <= '0';
          else
-            if (rewind_on = '0' or rewind_large /= rewind_large_1 or rewind_cadence /= rewind_cadence_1) then
+            if (rewind_on = '0' or rewind_large /= rewind_large_1) then
                rewind_enabled <= '0';
                savestatecount <= 0;
                savestatepos   <= 0;

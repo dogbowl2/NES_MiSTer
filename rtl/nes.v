@@ -147,7 +147,6 @@ module NES(
 	output        state_loaded,
 	input         rewind_on,
 	input         rewind_active,
-	input  [1:0]  rewind_cadence,
 	output [7:0]  rewind_level,
 
 	output        hsync,
@@ -1115,7 +1114,6 @@ statemanager #(58720256, 33554432) statemanager (
 
 	.rewind_on           (rewind_on),
 	.rewind_active       (rewind_active),
-	.rewind_cadence      (rewind_cadence),
 	.rewind_large        (rewind_full_cram),
 
 	.savestate_number    (savestate_number),

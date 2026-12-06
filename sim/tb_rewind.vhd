@@ -44,7 +44,6 @@ architecture sim of tb_rewind is
 
    signal rewind_on             : std_logic := '0';
    signal rewind_active         : std_logic := '0';
-   signal rewind_cadence        : std_logic_vector(1 downto 0) := "01"; -- 100ms (fastest)
    signal rewind_has_chr        : std_logic := '0';
    signal rewind_chr_32k        : std_logic := '0';
    signal rewind_full_cram      : std_logic := '0';
@@ -164,7 +163,6 @@ begin
 
          rewind_on         => rewind_on,
          rewind_active     => rewind_active,
-         rewind_cadence    => rewind_cadence,
          rewind_large      => rewind_full_cram,
 
          savestate_number  => savestate_number,
@@ -443,7 +441,6 @@ begin
       rewind_has_chr   <= '0';
       rewind_chr_32k   <= '0';
       rewind_full_cram <= '0';
-      rewind_cadence   <= "01"; -- 100 ms
       clear_map_flag   <= '1'; tick(1); clear_map_flag <= '0';
 
       -- Slot 0 (captured immediately when rewind_on goes 1)

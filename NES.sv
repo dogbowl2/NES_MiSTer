@@ -122,7 +122,6 @@ parameter CONF_STR = {
 	"P3O[17],Disk Speed,Fast,Original;",
 	"P3o9,Pause when OSD is open,Off,On;",
 	"P3O[88],Rewind Capture,Off,On;",
-	"P3O[90:89],Rewind Cadence,250ms (2m),100ms (50s),500ms (4m);",
 	"P4,Advanced;",
 	"P4-;",
 	"P4O[66:65],RAM Clear,No,$00,$FF,Random;",
@@ -892,7 +891,6 @@ NES nes (
 	.sleep_savestate         (sleep_savestate),
 	.rewind_on               (rewind_on),
 	.rewind_active           (rewind_active),
-	.rewind_cadence          (status[90:89]),
 	.rewind_level            (rewind_level),
 
 	.Savestate_SDRAMAddr     (Savestate_SDRAMAddr     ),
